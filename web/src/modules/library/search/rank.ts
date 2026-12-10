@@ -10,7 +10,11 @@
  */
 import { hexToRgb, labDistance, rgbToLab } from "../../../core/imaging/color";
 import type { LibraryIndexItem } from "../index/indexFile";
+import { expandQueryAliases } from "../tagger/aliasDict";
+import { readItemCharacters, readItemCopyrights } from "../tagger/client";
 import { expandSynonyms } from "./synonyms";
+
+export type AspectKind = "landscape" | "portrait" | "square";
 
 export interface SearchCriteria {
   query: string; // 已 trim 的原始输入，可为 ""
@@ -22,6 +26,14 @@ export interface SearchCriteria {
   colorFilter: ColorFilter | null;
   folderScope: string | null; // 如 "night" 或 "night/river"，不含首尾斜杠
   starredOnly: boolean; // 仅标星
+  /** 结构化视觉维度筛选（可选，缺省空数组，组内 OR、组间 AND；conf >= 0.3） */
+  shotFilter?: string[];
+  angleFilter?: string[];
+  compositionFilter?: string[];
+  aspectFilter?: AspectKind[];
+  /** 本地二次元角色小模型结构化筛选（可选，缺省空数组，组内 OR、组间 AND） */
+  characterFilter?: string[];
+  copyrightFilter?: string[];
 }
 
 /** 取色组：一个托盘内的颜色集合 + 组内逻辑（and = 每色都需命中，or = 任一命中） */
@@ -78,9 +90,62 @@ const TEMPERATURES: Record<number, TempSpec> = {
  */
 export const VECTOR_TEMP_THRESHOLDS = [0.56, 0.55, 0.54, 0.52, 0.51, 0.50];
 
-/** 向量轨语义计分器：返回归一化点积（0..1）或 null（该条目无向量/文档空，向量轨不参与） */
+/**
+ * 向量轨查询自适应 Z-score 门槛表（t0 最严 → t5 最松）：
+ * 配合温和去偏文档向量（α=0.5），自适应消除高频主体词灌水与冷门主题误杀。
+ */
+export const VECTOR_Z_THRESHOLDS = [2.4, 2.1, 1.8, 1.5, 1.2, 0.9];
+/** 绝对低分防乱码保底：实测 bge-m3 随机乱码最高原始余弦 ~0.416，真实冷门查询 Top-100 仍在 0.44+ */
+export const VECTOR_RAW_FLOOR = 0.42;
+/** 启用查询自适应 Z-score 门槛的最少有效向量候选数（小图库/fixture 平滑回落固定阈值） */
+export const VECTOR_ADAPTIVE_MIN_CANDS = 30;
+/** 枚举视觉字段（shot/angle/composition）进筛选与检索的最低置信度（遵循 M3 规划 §7.1） */
+export const VISUAL_FIELD_MIN_CONF = 0.3;
+/** 画幅比例判定阈值：w/h > 1.15 为横图，< 1/1.15 为竖图，其余为方图 */
+export const ASPECT_RATIO_THRESHOLD = 1.15;
+
+/** 向量轨语义计分器：返回归一化点积或 null（该条目无向量/文档空，向量轨不参与） */
 export interface SemanticScorer {
   score(query: string, item: LibraryIndexItem): number | null;
+  /** 温和去偏文档向量（α=0.5）点积；提供时在有效候选 ≥30 启用查询自适应 Z-score 门槛 */
+  scoreShifted?(query: string, item: LibraryIndexItem): number | null;
+}
+
+/** 根据宽高判定画幅类型；尺寸缺失返回 null */
+export function aspectOf(
+  item: Pick<LibraryIndexItem, "width" | "height">,
+): AspectKind | null {
+  if (
+    item.width == null ||
+    item.height == null ||
+    item.width <= 0 ||
+    item.height <= 0
+  ) {
+    return null;
+  }
+  const r = item.width / item.height;
+  if (r > ASPECT_RATIO_THRESHOLD) return "landscape";
+  if (r < 1 / ASPECT_RATIO_THRESHOLD) return "portrait";
+  return "square";
+}
+
+/** 读取条目某枚举视觉字段（shot/angle/composition）中置信度达标的 term 列表 */
+export function highConfTermsOf(
+  item: LibraryIndexItem,
+  key: "shot" | "angle" | "composition",
+  minConf = VISUAL_FIELD_MIN_CONF,
+): string[] {
+  const raw = item.fields[key];
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const rec = entry as { term?: unknown; conf?: unknown };
+    if (typeof rec.term !== "string" || rec.term.length === 0) continue;
+    if (typeof rec.conf !== "number" || !Number.isFinite(rec.conf)) continue;
+    if (rec.conf >= minConf) out.push(rec.term);
+  }
+  return out;
 }
 
 /**
@@ -228,7 +293,7 @@ function tagHit(item: LibraryIndexItem, activeTag: string, temp: TempSpec): bool
 }
 
 /** 筛选器（全部 AND；各自为空/null 时不限；温度同步控制各筛选精度） */
-function passesFilters(item: LibraryIndexItem, c: SearchCriteria): boolean {
+export function passesFilters(item: LibraryIndexItem, c: SearchCriteria): boolean {
   const temp = TEMPERATURES[Math.min(5, Math.max(0, Math.round(c.temperature)))];
   if (c.folderScope && !item.relPath.startsWith(`${c.folderScope}/`)) return false;
   if (c.starredOnly && !item.starred) return false;
@@ -240,6 +305,30 @@ function passesFilters(item: LibraryIndexItem, c: SearchCriteria): boolean {
     !c.warmthFilter.includes(warmthOf(item, WARMTH_THRESHOLDS[Math.min(5, Math.max(0, Math.round(c.temperature)))]))
   ) {
     return false;
+  }
+  if (c.aspectFilter && c.aspectFilter.length > 0) {
+    const asp = aspectOf(item);
+    if (!asp || !c.aspectFilter.includes(asp)) return false;
+  }
+  if (c.shotFilter && c.shotFilter.length > 0) {
+    const terms = highConfTermsOf(item, "shot");
+    if (!terms.some((t) => c.shotFilter!.includes(t))) return false;
+  }
+  if (c.angleFilter && c.angleFilter.length > 0) {
+    const terms = highConfTermsOf(item, "angle");
+    if (!terms.some((t) => c.angleFilter!.includes(t))) return false;
+  }
+  if (c.compositionFilter && c.compositionFilter.length > 0) {
+    const terms = highConfTermsOf(item, "composition");
+    if (!terms.some((t) => c.compositionFilter!.includes(t))) return false;
+  }
+  if (c.characterFilter && c.characterFilter.length > 0) {
+    const chars = readItemCharacters(item);
+    if (!chars.some((ch) => c.characterFilter!.includes(ch.name))) return false;
+  }
+  if (c.copyrightFilter && c.copyrightFilter.length > 0) {
+    const copies = readItemCopyrights(item);
+    if (!copies.some((cp) => c.copyrightFilter!.includes(cp.name))) return false;
   }
   if (c.activeTags.length > 0) {
     const hit =
@@ -276,6 +365,24 @@ interface Field {
 
 function fieldsOf(item: LibraryIndexItem): Field[] {
   const fields: Field[] = [];
+  for (const ch of readItemCharacters(item)) {
+    const parts = [ch.name, ...(ch.aliases ?? []), ch.tag];
+    fields.push({
+      s: parts.join(" ").toLowerCase(),
+      label: `角色·${ch.name}`,
+      tagText: ch.name,
+      weight: 4,
+    });
+  }
+  for (const cp of readItemCopyrights(item)) {
+    if (cp.name === "原创") continue;
+    fields.push({
+      s: `${cp.name} ${cp.tag}`.toLowerCase(),
+      label: `作品·${cp.name}`,
+      tagText: cp.name,
+      weight: 3,
+    });
+  }
   for (const t of item.tags) {
     fields.push({ s: t.text.toLowerCase(), label: `标签·${t.text}`, tagText: t.text, weight: 3 });
   }
@@ -285,6 +392,28 @@ function fieldsOf(item: LibraryIndexItem): Field[] {
   // 与 subject(w3) 同族入表，w2；token 轨与 NL 轨同生效
   const scene = String(item.fields.scene ?? "");
   if (scene) fields.push({ s: scene, label: "场景", tagText: null, weight: 2 });
+  // 词典轨补齐识图光影/氛围/色彩倾向与高置信度镜头维度（不改既有字段权重）
+  const lighting =
+    typeof item.fields.lighting === "string" ? item.fields.lighting.trim() : "";
+  if (lighting) fields.push({ s: lighting, label: "光线", tagText: null, weight: 2 });
+  const moodStyle =
+    typeof item.fields.mood_style === "string" ? item.fields.mood_style.trim() : "";
+  if (moodStyle) fields.push({ s: moodStyle, label: "氛围", tagText: null, weight: 2 });
+  const colorMood =
+    typeof item.fields.color_mood === "string" ? item.fields.color_mood.trim() : "";
+  if (colorMood) fields.push({ s: colorMood, label: "色调", tagText: null, weight: 1.5 });
+  const angleTerms = highConfTermsOf(item, "angle");
+  if (angleTerms.length > 0) {
+    fields.push({ s: angleTerms.join(" "), label: "视角", tagText: null, weight: 1.5 });
+  }
+  const compTerms = highConfTermsOf(item, "composition");
+  if (compTerms.length > 0) {
+    fields.push({ s: compTerms.join(" "), label: "构图", tagText: null, weight: 1.5 });
+  }
+  const shotTerms = highConfTermsOf(item, "shot");
+  if (shotTerms.length > 0) {
+    fields.push({ s: shotTerms.join(" "), label: "景别", tagText: null, weight: 1.5 });
+  }
   const dot = item.relPath.lastIndexOf(".");
   const base = dot >= 0 ? item.relPath.slice(0, dot) : item.relPath;
   const basename = base.slice(base.lastIndexOf("/") + 1).toLowerCase();
@@ -329,6 +458,13 @@ function matchField(
 function candidatesOf(token: string, temp: TempSpec): Array<{ text: string; factor: number }> {
   const out: Array<{ text: string; factor: number }> = [{ text: token, factor: 1 }];
   const seen = new Set([token]);
+  // 角色/作品别名双向展开（所有温度生效，如搜「芙芙」命中「芙宁娜」、「木偶」命中「桑多涅」）
+  for (const alias of expandQueryAliases(token)) {
+    if (!seen.has(alias)) {
+      seen.add(alias);
+      out.push({ text: alias, factor: 0.95 });
+    }
+  }
   if (temp.hop >= 1) {
     for (const w of expandSynonyms(token, 1)) {
       if (!seen.has(w)) {
@@ -453,10 +589,11 @@ export function searchItems(
 
   const hits = new Map<string, SearchHit>();
   const scored: Array<{ item: LibraryIndexItem; total: number }> = [];
-  // 向量轨候选（保留需先过 top-200 上限，故延后到循环外定稿）
-  const vectorCands: Array<{
+  // 向量轨全量采样池（自适应 Z-score 需在循环后统算均值/标准差再判定门槛与 top-200）
+  const vectorPool: Array<{
     item: LibraryIndexItem;
-    cos: number;
+    rawCos: number;
+    shiftedCos: number | null;
     tokenTotal: number;
     tokenKeeps: boolean;
     reasons: Set<string>;
@@ -547,9 +684,9 @@ export function searchItems(
       continue;
     }
 
-    // ---- 向量引擎：cos 阈值保留（NL 轨停用）----
-    const cos = semantic!.score(query, item);
-    if (cos == null) {
+    // ---- 向量引擎：先收集有效候选，循环外按自适应 Z-score 或小样本固定阈值定稿（NL 轨停用）----
+    const rawCos = semantic!.score(query, item);
+    if (rawCos == null) {
       // 条目无向量（未嵌入/文档空）：向量轨不参与，仅 token 轨可保留
       if (tokenKeeps) {
         scored.push({ item, total });
@@ -561,42 +698,127 @@ export function searchItems(
       }
       continue;
     }
-    if (cos >= VECTOR_TEMP_THRESHOLDS[tempIndex]) {
-      vectorCands.push({ item, cos, tokenTotal: total, tokenKeeps, reasons, matchedTags });
-    } else if (tokenKeeps) {
-      // 向量未过阈但 token 轨保留：走 token 分（向量分 < 阈不参与排序）
-      scored.push({ item, total });
-      hits.set(item.id, {
-        score: total,
-        matchedTags: [...matchedTags],
-        reasons: [...reasons],
-      });
-    }
+    const shiftedCos = semantic!.scoreShifted
+      ? semantic!.scoreShifted(query, item)
+      : null;
+    vectorPool.push({
+      item,
+      rawCos,
+      shiftedCos,
+      tokenTotal: total,
+      tokenKeeps,
+      reasons,
+      matchedTags,
+    });
   }
 
-  // 向量轨 top-200 上限：按 cos 降序只留前 200；超出的候选回到 token 轨判定
-  vectorCands.sort((a, b) => b.cos - a.cos);
-  const vectorFinal = vectorCands.slice(0, 200);
-  const vectorDropped = vectorCands.slice(200);
-  for (const cand of vectorFinal) {
-    const vectorScore = (cand.cos - 0.4) * 10;
-    const totalScore = Math.max(cand.tokenTotal, vectorScore);
-    cand.reasons.add(`语义·${Math.round(cand.cos * 100)}%`);
-    scored.push({ item: cand.item, total: totalScore });
-    hits.set(cand.item.id, {
-      score: totalScore,
-      matchedTags: [...cand.matchedTags],
-      reasons: [...cand.reasons],
-    });
-  }
-  for (const cand of vectorDropped) {
-    if (!cand.tokenKeeps) continue;
-    scored.push({ item: cand.item, total: cand.tokenTotal });
-    hits.set(cand.item.id, {
-      score: cand.tokenTotal,
-      matchedTags: [...cand.matchedTags],
-      reasons: [...cand.reasons],
-    });
+  // 向量轨定稿：有效温和去偏样本 ≥30 时启用查询自适应 Z-score 门槛；否则兼容回退固定余弦阈值
+  if (vectorMode && vectorPool.length > 0) {
+    const validShifted = vectorPool.filter((c) => c.shiftedCos != null);
+    const useAdaptive =
+      semantic!.scoreShifted != null &&
+      validShifted.length >= VECTOR_ADAPTIVE_MIN_CANDS;
+
+    const accepted: Array<{
+      item: LibraryIndexItem;
+      rankKey: number;
+      vectorScore: number;
+      reasonLabel: string;
+      tokenTotal: number;
+      tokenKeeps: boolean;
+      reasons: Set<string>;
+      matchedTags: Set<string>;
+    }> = [];
+
+    if (useAdaptive) {
+      let sum = 0;
+      for (const c of validShifted) sum += c.shiftedCos!;
+      const mean = sum / validShifted.length;
+      let varSum = 0;
+      for (const c of validShifted) {
+        const diff = c.shiftedCos! - mean;
+        varSum += diff * diff;
+      }
+      const std = Math.max(Math.sqrt(varSum / validShifted.length), 0.02);
+      const zThreshold = VECTOR_Z_THRESHOLDS[tempIndex];
+
+      for (const cand of vectorPool) {
+        if (cand.shiftedCos != null) {
+          const z = (cand.shiftedCos - mean) / std;
+          if (z >= zThreshold && cand.rawCos >= VECTOR_RAW_FLOOR) {
+            const vectorScore =
+              Math.max(0, z) * 2.0 + Math.max(0, cand.shiftedCos - 0.3) * 4.0;
+            const pct = Math.min(99, Math.max(50, Math.round(50 + z * 15)));
+            accepted.push({
+              item: cand.item,
+              rankKey: z,
+              vectorScore,
+              reasonLabel: `语义·${pct}%`,
+              tokenTotal: cand.tokenTotal,
+              tokenKeeps: cand.tokenKeeps,
+              reasons: cand.reasons,
+              matchedTags: cand.matchedTags,
+            });
+            continue;
+          }
+        }
+        if (cand.tokenKeeps) {
+          scored.push({ item: cand.item, total: cand.tokenTotal });
+          hits.set(cand.item.id, {
+            score: cand.tokenTotal,
+            matchedTags: [...cand.matchedTags],
+            reasons: [...cand.reasons],
+          });
+        }
+      }
+    } else {
+      const cosThreshold = VECTOR_TEMP_THRESHOLDS[tempIndex];
+      for (const cand of vectorPool) {
+        if (cand.rawCos >= cosThreshold) {
+          accepted.push({
+            item: cand.item,
+            rankKey: cand.rawCos,
+            vectorScore: (cand.rawCos - 0.4) * 10,
+            reasonLabel: `语义·${Math.round(cand.rawCos * 100)}%`,
+            tokenTotal: cand.tokenTotal,
+            tokenKeeps: cand.tokenKeeps,
+            reasons: cand.reasons,
+            matchedTags: cand.matchedTags,
+          });
+        } else if (cand.tokenKeeps) {
+          scored.push({ item: cand.item, total: cand.tokenTotal });
+          hits.set(cand.item.id, {
+            score: cand.tokenTotal,
+            matchedTags: [...cand.matchedTags],
+            reasons: [...cand.reasons],
+          });
+        }
+      }
+    }
+
+    // 向量轨 top-200 上限：按相关度降序只留前 200；超出的候选回到 token 轨判定
+    accepted.sort((a, b) => b.rankKey - a.rankKey);
+    const vectorFinal = accepted.slice(0, 200);
+    const vectorDropped = accepted.slice(200);
+    for (const cand of vectorFinal) {
+      const totalScore = Math.max(cand.tokenTotal, cand.vectorScore);
+      cand.reasons.add(cand.reasonLabel);
+      scored.push({ item: cand.item, total: totalScore });
+      hits.set(cand.item.id, {
+        score: totalScore,
+        matchedTags: [...cand.matchedTags],
+        reasons: [...cand.reasons],
+      });
+    }
+    for (const cand of vectorDropped) {
+      if (!cand.tokenKeeps) continue;
+      scored.push({ item: cand.item, total: cand.tokenTotal });
+      hits.set(cand.item.id, {
+        score: cand.tokenTotal,
+        matchedTags: [...cand.matchedTags],
+        reasons: [...cand.reasons],
+      });
+    }
   }
 
   scored.sort((a, b) => b.total - a.total || b.item.mtime - a.item.mtime);

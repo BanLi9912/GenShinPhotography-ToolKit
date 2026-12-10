@@ -13,7 +13,14 @@ import { decodeImage, sampleImageData } from "../../../core/imaging/sample";
 import { readFileBlob } from "../../../core/storage/fsa";
 import { getEntry } from "../index/binding";
 import { getSettings, SOURCE_URL_EXTRA_KEY } from "../index/indexFile";
-import type { LibraryIndexItem } from "../index/indexFile";
+import { readItemCharacters, readItemCopyrights } from "../tagger/client";
+import type { CharacterTagEntry, CopyrightTagEntry } from "../tagger/types";
+import type { LibraryIndexItem, LibraryTag } from "../index/indexFile";
+import {
+  BUILTIN_FIELDS,
+  resolveEnabledFields,
+  type CustomFieldDef,
+} from "../vision/fieldSchema";
 import { findSimilar } from "../search/similar";
 import { isGifPath, ROTATE_GIF_REJECT, spinBitmap } from "../rotate";
 import { rotatedDimsOf, useLibraryStore } from "../store";
@@ -27,6 +34,7 @@ import {
   type SendOutRef,
 } from "../sendOut";
 import { revealInFolder } from "./revealInFolder";
+import { attachSmoothWheelScroll, normalizeWheelDelta } from "./smoothWheel";
 import { Thumb } from "./OverviewGrid";
 
 const TONE_LABEL: Record<string, string> = {
@@ -82,8 +90,12 @@ function formatVisionTime(ts: number): string {
 }
 
 /** 详情页查看器（M3.3.4）：滚轮缩放系数与范围，口径同 M4 画布（光标锚定 0.1–4x） */
-const VIEW_WHEEL_FACTOR = 0.002;const VIEW_MIN_ZOOM = 0.1;
+const VIEW_WHEEL_FACTOR = 0.002;
+const VIEW_MIN_ZOOM = 0.1;
 const VIEW_MAX_ZOOM = 4;
+/** 详情页缩放平滑阻尼速率 λ（s⁻¹）：鼠标离散滚轮顺滑过渡，触控板小增量紧跟 */
+const VIEW_ZOOM_SPEED = 18;
+const VIEW_ZOOM_TRACKPAD_SPEED = 34;
 /** 左右切换交叉淡出时长（ms）：新缩略图淡入期间读原图，就绪后直换覆盖 */
 const SWITCH_FADE_MS = 180;
 /** 切换内容加载兜底（新源既不触发 onLoad 也不触发 onError 的极端情况） */
@@ -230,6 +242,8 @@ function CardSlot({
   ready,
   skeleton,
   skeletonHeight,
+  editing = false,
+  headerAction,
   children,
 }: {
   label: string;
@@ -237,11 +251,21 @@ function CardSlot({
   ready: boolean;
   skeleton?: React.ReactNode;
   skeletonHeight?: number;
+  editing?: boolean;
+  headerAction?: React.ReactNode;
   children: React.ReactNode;
 }): JSX.Element {
   return (
-    <div className="lib-detail__card" style={{ animationDelay: `${delay}ms` }}>
-      <span className="lib-detail__label">{label}</span>
+    <div
+      className={"lib-detail__card" + (editing ? " is-editing" : "")}
+      style={{ animationDelay: `${delay}ms` }}
+    >
+      <div className="lib-detail__card-head">
+        <span className="lib-detail__label">{label}</span>
+        {headerAction && (
+          <div className="lib-detail__card-actions">{headerAction}</div>
+        )}
+      </div>
       {ready ? (
         <div className="lib-detail__card-body">{children}</div>
       ) : skeleton !== undefined ? (
@@ -256,6 +280,41 @@ function CardSlot({
         />
       )}
     </div>
+  );
+}
+
+/** 板块右上角编辑操作组：查看态「编辑」，编辑态「取消 / 保存」 */
+function CardEditControls({
+  editing,
+  onEdit,
+  onCancel,
+  onSave,
+}: {
+  editing: boolean;
+  onEdit: () => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  if (!editing) {
+    return (
+      <button type="button" className="lib-detail__card-btn" onClick={onEdit}>
+        编辑
+      </button>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="lib-detail__card-btn" onClick={onCancel}>
+        取消
+      </button>
+      <button
+        type="button"
+        className="lib-detail__card-btn is-primary"
+        onClick={onSave}
+      >
+        保存
+      </button>
+    </>
   );
 }
 
@@ -309,30 +368,491 @@ function HistogramSkeleton({ item }: { item: LibraryIndexItem }) {
   );
 }
 
+/** 基本信息卡内可编辑的纯文本内置字段 */
+const BASIC_TEXT_KEYS = [
+  "subject",
+  "scene",
+  "lighting",
+  "color_mood",
+  "mood_style",
+] as const;
+
+/** 基本信息卡内带置信度词表的枚举数组字段（原结构 [{ term, conf }]） */
+const BASIC_ENUM_TOPK_KEYS = ["angle", "composition", "shot"] as const;
+type BasicEnumTopKKey = (typeof BASIC_ENUM_TOPK_KEYS)[number];
+
+/** 宽容读取 [{ term, conf }] 枚举数组字段 */
+function readEnumTopK(raw: unknown): Array<{ term: string; conf: number }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ term: string; conf: number }> = [];
+  for (const x of raw) {
+    if (typeof x === "string" && x.trim()) {
+      out.push({ term: x.trim(), conf: 1 });
+    } else if (x && typeof x === "object") {
+      const term = (x as { term?: unknown }).term;
+      const conf = (x as { conf?: unknown }).conf;
+      if (typeof term === "string" && term.trim()) {
+        out.push({
+          term: term.trim(),
+          conf: typeof conf === "number" && Number.isFinite(conf) ? conf : 1,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * 编辑二级小窗：tag 管理（含拖动排序）/ 描述 / 备注 / 标星；
- * Esc 只关小窗（stopPropagation 捕获）；关闭（Esc/遮罩/关闭钮）前自动保存描述与备注。
+ * 详情页「基本信息」板块（查看 + 原位编辑）：
+ * - 文本字段（subject/scene/lighting/color_mood/mood_style）用输入框/多行框；
+ * - 词表枚举数组字段（angle/composition/shot）用词表多选胶囊，保持 [{ term, conf }] 结构不破坏高级筛选；
+ * - 自定义字段（extra + 原帖链接）按声明类型写回，绝不触碰同在 fields 里的 characters/copyrights。
  */
-function EditDialog({
+function BasicInfoCard({
   item,
-  onClose,
+  ro,
+  delay,
+  editing,
+  basicRows,
+  onStartEdit,
+  onCancel,
+  onSave,
 }: {
   item: LibraryIndexItem;
-  onClose: () => void;
+  ro: boolean;
+  delay: number;
+  editing: boolean;
+  basicRows: Array<{ label: string; value: string; url?: string }>;
+  onStartEdit: () => void;
+  onCancel: () => void;
+  onSave: (
+    fieldsPatch: Record<string, unknown>,
+    extraPatch: Record<string, unknown>,
+  ) => void;
 }) {
-  const addTag = useLibraryStore((s) => s.addTag);
-  const removeTag = useLibraryStore((s) => s.removeTag);
-  const reorderTags = useLibraryStore((s) => s.reorderTags);
-  const setStarred = useLibraryStore((s) => s.setStarred);
-  const setNote = useLibraryStore((s) => s.setNote);
-  const setDescription = useLibraryStore((s) => s.setDescription);
+  const fieldConfig = getSettings().fieldConfig;
+  const enabledDefs = useMemo(
+    () => resolveEnabledFields(fieldConfig),
+    [fieldConfig],
+  );
+  const customDefs = useMemo(
+    () =>
+      ((fieldConfig as { custom?: CustomFieldDef[] }).custom ?? []).filter(
+        (c) => c && typeof c.key === "string" && typeof c.label === "string",
+      ),
+    [fieldConfig],
+  );
+  const optionListOf = useCallback(
+    (key: string): string[] => {
+      const fromEnabled = enabledDefs.find((f) => f.key === key)?.options;
+      if (fromEnabled && fromEnabled.length > 0) return fromEnabled;
+      return BUILTIN_FIELDS.find((f) => f.key === key)?.options ?? [];
+    },
+    [enabledDefs],
+  );
+  const showContentType =
+    enabledDefs.some((f) => f.key === "content_type") ||
+    (typeof item.fields.content_type === "string" &&
+      item.fields.content_type.trim().length > 0);
+
+  /** 需要展示在编辑态的 extra 键清单（图库自定义字段 + 原帖链接 + 条目已有键） */
+  const extraSpecs = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{
+      key: string;
+      label: string;
+      type: "string" | "string[]" | "enum";
+      options?: string[];
+    }> = [];
+    for (const c of customDefs) {
+      seen.add(c.key);
+      list.push({
+        key: c.key,
+        label: c.label,
+        type: c.type,
+        options: c.options,
+      });
+    }
+    if (!seen.has(SOURCE_URL_EXTRA_KEY)) {
+      seen.add(SOURCE_URL_EXTRA_KEY);
+      list.push({
+        key: SOURCE_URL_EXTRA_KEY,
+        label: SOURCE_URL_EXTRA_KEY,
+        type: "string",
+      });
+    }
+    for (const k of Object.keys(item.extra)) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        key: k,
+        label: k,
+        type: Array.isArray(item.extra[k]) ? "string[]" : "string",
+      });
+    }
+    return list;
+  }, [customDefs, item.extra]);
+
+  const [textDraft, setTextDraft] = useState<Record<string, string>>({});
+  const [enumDraft, setEnumDraft] = useState<Record<BasicEnumTopKKey, string[]>>({
+    angle: [],
+    composition: [],
+    shot: [],
+  });
+  const [contentTypeDraft, setContentTypeDraft] = useState("");
+  const [extraDraft, setExtraDraft] = useState<Record<string, string>>({});
+
+  // 进入编辑态或切换条目时从 item 初始化草稿
+  useEffect(() => {
+    if (!editing) return;
+    const nextText: Record<string, string> = {};
+    for (const k of BASIC_TEXT_KEYS) {
+      const v = item.fields[k];
+      nextText[k] = typeof v === "string" ? v : "";
+    }
+    setTextDraft(nextText);
+    setEnumDraft({
+      angle: readEnumTopK(item.fields.angle).map((e) => e.term),
+      composition: readEnumTopK(item.fields.composition).map((e) => e.term),
+      shot: readEnumTopK(item.fields.shot).map((e) => e.term),
+    });
+    setContentTypeDraft(
+      typeof item.fields.content_type === "string"
+        ? item.fields.content_type
+        : "",
+    );
+    const nextExtra: Record<string, string> = {};
+    for (const spec of extraSpecs) {
+      const raw = item.extra[spec.key];
+      if (typeof raw === "string") nextExtra[spec.key] = raw;
+      else if (Array.isArray(raw)) {
+        nextExtra[spec.key] = raw
+          .map((x) =>
+            typeof x === "string"
+              ? x
+              : typeof (x as { term?: unknown } | null)?.term === "string"
+                ? (x as { term: string }).term
+                : "",
+          )
+          .filter(Boolean)
+          .join("、");
+      } else {
+        nextExtra[spec.key] = "";
+      }
+    }
+    setExtraDraft(nextExtra);
+  }, [editing, item, extraSpecs]);
+
+  const toggleEnumTerm = (key: BasicEnumTopKKey, term: string) => {
+    setEnumDraft((prev) => {
+      const cur = prev[key];
+      const exists = cur.includes(term);
+      return {
+        ...prev,
+        [key]: exists ? cur.filter((t) => t !== term) : [...cur, term],
+      };
+    });
+  };
+
+  const commitSave = () => {
+    const fieldsPatch: Record<string, unknown> = {};
+    for (const k of BASIC_TEXT_KEYS) {
+      fieldsPatch[k] = (textDraft[k] ?? "").trim();
+    }
+    for (const k of BASIC_ENUM_TOPK_KEYS) {
+      const origMap = new Map(
+        readEnumTopK(item.fields[k]).map((e) => [e.term, e.conf]),
+      );
+      const selected = enumDraft[k];
+      fieldsPatch[k] = selected.map((term) => {
+        const orig = origMap.get(term);
+        // 保留未改项原置信度（若原值 <0.3 则提为 1，确保手动确认的项能被筛选命中）
+        return { term, conf: orig !== undefined && orig >= 0.3 ? orig : 1 };
+      });
+    }
+    if (showContentType) {
+      fieldsPatch.content_type = contentTypeDraft.trim();
+    }
+    const extraPatch: Record<string, unknown> = {};
+    for (const spec of extraSpecs) {
+      const val = (extraDraft[spec.key] ?? "").trim();
+      if (!val) {
+        extraPatch[spec.key] = "";
+      } else if (spec.type === "string[]") {
+        extraPatch[spec.key] = val
+          .split(/[,，、\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      } else {
+        extraPatch[spec.key] = val;
+      }
+    }
+    onSave(fieldsPatch, extraPatch);
+  };
+
+  return (
+    <CardSlot
+      label="基本信息"
+      delay={delay}
+      ready
+      skeletonHeight={140}
+      editing={editing}
+      headerAction={
+        !ro ? (
+          <CardEditControls
+            editing={editing}
+            onEdit={onStartEdit}
+            onCancel={onCancel}
+            onSave={commitSave}
+          />
+        ) : undefined
+      }
+    >
+      {editing ? (
+        <div className="lib-detail__inline-form">
+          {BASIC_TEXT_KEYS.slice(0, 3).map((k) => (
+            <label key={k} className="lib-detail__inline-row">
+              <span className="lib-detail__basic-label">{FIELD_LABELS[k]}</span>
+              {k === "subject" ? (
+                <textarea
+                  className="lib-detail__inline-input lib-detail__inline-input--area"
+                  rows={2}
+                  value={textDraft[k] ?? ""}
+                  onChange={(e) =>
+                    setTextDraft((p) => ({ ...p, [k]: e.target.value }))
+                  }
+                />
+              ) : (
+                <input
+                  type="text"
+                  className="lib-detail__inline-input"
+                  value={textDraft[k] ?? ""}
+                  onChange={(e) =>
+                    setTextDraft((p) => ({ ...p, [k]: e.target.value }))
+                  }
+                />
+              )}
+            </label>
+          ))}
+
+          {BASIC_ENUM_TOPK_KEYS.map((k) => {
+            const baseOptions = optionListOf(k);
+            const selected = enumDraft[k];
+            const origMap = new Map(
+              readEnumTopK(item.fields[k]).map((e) => [e.term, e.conf]),
+            );
+            const allOptions = [
+              ...baseOptions,
+              ...selected.filter((t) => !baseOptions.includes(t)),
+            ];
+            return (
+              <div key={k} className="lib-detail__inline-row lib-detail__inline-row--top">
+                <span className="lib-detail__basic-label">{FIELD_LABELS[k]}</span>
+                <div className="lib-detail__enum-chips">
+                  {allOptions.map((term) => {
+                    const active = selected.includes(term);
+                    const orig = origMap.get(term);
+                    return (
+                      <button
+                        key={term}
+                        type="button"
+                        className={
+                          "lib-detail__enum-chip" + (active ? " is-active" : "")
+                        }
+                        title={
+                          orig !== undefined
+                            ? `原识别置信度 ${orig.toFixed(2)}`
+                            : undefined
+                        }
+                        onClick={() => toggleEnumTerm(k, term)}
+                      >
+                        {term}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+
+          {BASIC_TEXT_KEYS.slice(3).map((k) => (
+            <label key={k} className="lib-detail__inline-row">
+              <span className="lib-detail__basic-label">{FIELD_LABELS[k]}</span>
+              <input
+                type="text"
+                className="lib-detail__inline-input"
+                value={textDraft[k] ?? ""}
+                onChange={(e) =>
+                  setTextDraft((p) => ({ ...p, [k]: e.target.value }))
+                }
+              />
+            </label>
+          ))}
+
+          {showContentType && (
+            <label className="lib-detail__inline-row">
+              <span className="lib-detail__basic-label">
+                {FIELD_LABELS.content_type}
+              </span>
+              <select
+                className="lib-detail__inline-input"
+                value={contentTypeDraft}
+                onChange={(e) => setContentTypeDraft(e.target.value)}
+              >
+                <option value="">未设置</option>
+                {optionListOf("content_type").map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {extraSpecs.map((spec) => (
+            <label key={spec.key} className="lib-detail__inline-row">
+              <span className="lib-detail__basic-label">{spec.label}</span>
+              {spec.type === "enum" && spec.options && spec.options.length > 0 ? (
+                <select
+                  className="lib-detail__inline-input"
+                  value={extraDraft[spec.key] ?? ""}
+                  onChange={(e) =>
+                    setExtraDraft((p) => ({ ...p, [spec.key]: e.target.value }))
+                  }
+                >
+                  <option value="">未设置</option>
+                  {spec.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  className="lib-detail__inline-input"
+                  placeholder={
+                    spec.key === SOURCE_URL_EXTRA_KEY
+                      ? "https://..."
+                      : spec.type === "string[]"
+                        ? "多项用顿号或逗号分隔"
+                        : undefined
+                  }
+                  value={extraDraft[spec.key] ?? ""}
+                  onChange={(e) =>
+                    setExtraDraft((p) => ({ ...p, [spec.key]: e.target.value }))
+                  }
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      ) : basicRows.length > 0 ? (
+        <div className="lib-detail__basic">
+          {basicRows.map((r) =>
+            r.url ? (
+              <div
+                key={r.label}
+                className="lib-detail__basic-row lib-detail__basic-row--url"
+              >
+                <span className="lib-detail__basic-label">{r.label}</span>
+                <span className="lib-detail__url">
+                  <input
+                    className="lib-detail__url-field"
+                    type="text"
+                    readOnly
+                    value={r.value}
+                    title={r.value}
+                    aria-label={r.label}
+                    onFocus={(e) => e.currentTarget.select()}
+                    // ←/→ 留给框内移动光标，不冒泡到详情页的切图快捷键
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                        e.stopPropagation();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="lib-detail__url-open"
+                    title="在新标签页打开"
+                    aria-label={`在新标签页打开${r.label}`}
+                    onClick={() =>
+                      window.open(r.url, "_blank", "noopener,noreferrer")
+                    }
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M14 4h6v6" />
+                      <path d="M20 4 10 14" />
+                      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                    </svg>
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <div key={r.label} className="lib-detail__basic-row">
+                <span className="lib-detail__basic-label">{r.label}</span>
+                <span className="lib-detail__basic-value">{r.value}</span>
+              </div>
+            ),
+          )}
+        </div>
+      ) : (
+        <p className="lib-detail__muted">尚无识图信息</p>
+      )}
+    </CardSlot>
+  );
+}
+
+/**
+ * 详情页「标签」板块（查看 + 原位编辑）：
+ * - 上方角色/作品胶囊（fields.characters / fields.copyrights）：查看态点角色筛选；编辑态支持删除误识角色/作品、手动补录角色（可选填作品）；
+ * - 下方标签流（item.tags）：编辑态支持增删与原位拖拽排序（前 3 个带主界面展示标识）。
+ */
+function TagsCard({
+  item,
+  ro,
+  delay,
+  editing,
+  characterFilter,
+  onSelectCharacter,
+  onStartEdit,
+  onCancel,
+  onSave,
+}: {
+  item: LibraryIndexItem;
+  ro: boolean;
+  delay: number;
+  editing: boolean;
+  characterFilter: string[];
+  onSelectCharacter: (name: string) => void;
+  onStartEdit: () => void;
+  onCancel: () => void;
+  onSave: (payload: {
+    tags: LibraryTag[];
+    characters: CharacterTagEntry[];
+    copyrights: CopyrightTagEntry[];
+  }) => void;
+}) {
+  const [draftChars, setDraftChars] = useState<CharacterTagEntry[]>([]);
+  const [draftCopies, setDraftCopies] = useState<CopyrightTagEntry[]>([]);
+  const [draftTags, setDraftTags] = useState<LibraryTag[]>([]);
+  const [charNameInput, setCharNameInput] = useState("");
+  const [charCopyInput, setCharCopyInput] = useState("");
   const [tagInput, setTagInput] = useState("");
-  const [note, setNoteValue] = useState(item.note);
-  const [desc, setDescValue] = useState(item.description);
-  /** 拖拽排序态（HTML5 DnD，同 FilterBar 取色托盘的组件状态传递口径） */
+  /** 拖拽排序态（同旧 EditDialog 槽位模型） */
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
-  /** 挤开效果：悬停目标 tag 的哪一侧让出插入空位（空位宽 = 被拖 tag 的实测宽度） */
   const [gap, setGap] = useState<{ at: number; side: "left" | "right" } | null>(
     null,
   );
@@ -340,92 +860,40 @@ function EditDialog({
   const tagRowRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setNoteValue(item.note);
-  }, [item.note]);
-
-  useEffect(() => {
-    setDescValue(item.description);
-  }, [item.description]);
-
-  /**
-   * 保存描述：覆盖写落盘 + 底部轻提示（ui/toast，同图库注册表口径）。
-   * 值没变就跳过写盘（避免白写一轮索引），提示照给——用户点保存总要看到回执。
-   */
-  const saveDesc = () => {
-    if (desc !== item.description) setDescription([item.id], desc);
-    toast("描述保存成功");
-  };
-
-  /** 保存备注：覆盖写落盘 + 底部轻提示（同上，未改动只提示不写盘） */
-  const saveNote = () => {
-    if (note !== item.note) setNote([item.id], note);
-    toast("备注保存成功");
-  };
-
-  /**
-   * 关闭出口（Esc / 遮罩 / 关闭钮共用）：先把文本框里未落盘的内容写回再关。
-   * Esc 关闭不触发 blur，不做这步会丢刚敲进去的描述/备注（2026-09 用户口径：
-   * 关闭编辑页自动保存描述与备注）；未改动的字段跳过，不白写一轮索引。
-   */
-  const closeWithAutoSave = useCallback(() => {
-    if (desc !== item.description) setDescription([item.id], desc);
-    if (note !== item.note) setNote([item.id], note);
-    onClose();
-  }, [
-    desc,
-    note,
-    item.id,
-    item.description,
-    item.note,
-    setDescription,
-    setNote,
-    onClose,
-  ]);
-
-  // Esc 只关小窗；LibraryPage 的全局 Esc 见 `.lib-edit` 存在则让位
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        closeWithAutoSave();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [closeWithAutoSave]);
-
-  const confirmTag = () => {
-    if (!tagInput.trim()) return;
-    addTag([item.id], tagInput);
+    if (!editing) return;
+    setDraftChars(readItemCharacters(item));
+    setDraftCopies(readItemCopyrights(item));
+    setDraftTags([...item.tags]);
+    setCharNameInput("");
+    setCharCopyInput("");
     setTagInput("");
-  };
+    setDragIndex(null);
+    setOverIndex(null);
+    setGap(null);
+  }, [editing, item]);
 
-  /** 拖动落点重排：源移出后插入目标位（整体替换 tags 数组落盘） */
-  const moveTag = (from: number, to: number) => {
-    if (from === to || from < 0 || to < 0) return;
-    const next = [...item.tags];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    reorderTags(item.id, next);
-  };
-
-  /** 清空拖拽态（落点/结束/离窗共用） */
   const clearDrag = () => {
     setDragIndex(null);
     setOverIndex(null);
     setGap(null);
   };
 
-  /**
-   * 指针所在插入槽位的指示线锚点（tag 索引 + 侧向）：
-   * - 指针在某 tag 框内 → 该 tag 的落点语义（from < i → 槽 i+1，锚 i:right；from > i → 槽 i，锚 i:left）；
-   * - 指针在空隙 → 按最近 tag 归入其左/右槽位。相邻 tag 之间的空隙是一个槽位，锚点由
-   *   拖拽方向决定（from < 槽 → 左 tag:right；from > 槽 → 右 tag:left）——空隙全程
-   *   同槽，最近 tag 在中点处翻转不影响结果，指示线不抽搐（用户反馈 2026-08-22
-   *   「拖动的时候会抽搐，边界太敏感」：旧实现按最近中心解析，中点即翻转边界）；
-   * - 锚点 = 被拖 tag 自身（拖进自己相邻槽位 = 不动）→ 返回 null（无指示线）。
-   */
-  const slotAt = (x: number, y: number): { at: number; side: "left" | "right" } | null => {
+  const moveTag = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0) return;
+    setDraftTags((prev) => {
+      if (from >= prev.length || to >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+  };
+
+  /** 指针所在插入槽位的指示线锚点（槽位模型，空隙不抖动） */
+  const slotAt = (
+    x: number,
+    y: number,
+  ): { at: number; side: "left" | "right" } | null => {
     const row = tagRowRef.current;
     if (!row || dragIndex === null) return null;
     const nodes = Array.from(
@@ -436,7 +904,7 @@ function EditDialog({
     for (let i = 0; i < n; i += 1) {
       const r = nodes[i].getBoundingClientRect();
       if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-        if (i === dragIndex) return null; // 自身：不动
+        if (i === dragIndex) return null;
         return i > dragIndex
           ? { at: i, side: "right" }
           : { at: i, side: "left" };
@@ -455,20 +923,16 @@ function EditDialog({
       }
     });
     const rb = nodes[best].getBoundingClientRect();
-    // 左/上侧 → 槽 best；右/下侧 → 槽 best+1；槽 s 的锚：from < s → (s-1):right，from > s → s:left
     const before = x < rb.left || y < rb.top;
     const slot = before ? best : best + 1;
     const anchor = dragIndex < slot ? slot - 1 : slot;
-    if (anchor === dragIndex) return null; // 自身相邻槽位：不动
+    if (anchor === dragIndex) return null;
     return {
       at: anchor,
       side: dragIndex < slot ? "right" : "left",
     };
   };
 
-  /** 落位空位 ghost 的容器内坐标（绝对定位，不参与布局——旧的 margin 挤开会推动
-   *  行尾 tag 换行、下方排版跟着动，用户反馈 2026-08-22「拖动时下面的排版跟随移动，
-   *  还会导致抽搐」） */
   const gapSlotRect = (): {
     left: number;
     top: number;
@@ -490,218 +954,474 @@ function EditDialog({
     };
   };
 
-  /** 落位空位 ghost 位置（渲染一次，避免 JSX 内重复计算） */
-  const gapRect = gapSlotRect();
+  /** 把角色（可选带作品）写入草稿：同 buildManualCharacterPatch 口径 */
+  const applyCharToDraft = (
+    chars: CharacterTagEntry[],
+    copies: CopyrightTagEntry[],
+    tags: LibraryTag[],
+    rawName: string,
+    rawCopy: string,
+  ) => {
+    const name = rawName.trim();
+    const cp = rawCopy.trim() || undefined;
+    if (!name) return { chars, copies, tags };
+    const hasChar = chars.some((c) => c.name === name);
+    const nextChars: CharacterTagEntry[] = hasChar
+      ? chars.map((c) =>
+          c.name === name
+            ? { ...c, copyright: cp ?? c.copyright, conf: 1, source: "manual" }
+            : c,
+        )
+      : [
+          {
+            tag: `manual:${name}`,
+            name,
+            copyright: cp,
+            conf: 1,
+            source: "manual",
+          },
+          ...chars,
+        ];
+    const nextCopies: CopyrightTagEntry[] =
+      cp && !copies.some((c) => c.name === cp)
+        ? [{ tag: `manual:${cp}`, name: cp, conf: 1 }, ...copies]
+        : copies;
+    const nextTags = [...tags];
+    if (name.length <= 30 && !nextTags.some((t) => t.text === name)) {
+      nextTags.unshift({ text: name, source: "manual" });
+    }
+    if (cp && cp.length <= 30 && !nextTags.some((t) => t.text === cp)) {
+      nextTags.push({ text: cp, source: "manual" });
+    }
+    return { chars: nextChars, copies: nextCopies, tags: nextTags };
+  };
+
+  const confirmChar = () => {
+    if (!charNameInput.trim()) return;
+    const next = applyCharToDraft(
+      draftChars,
+      draftCopies,
+      draftTags,
+      charNameInput,
+      charCopyInput,
+    );
+    setDraftChars(next.chars);
+    setDraftCopies(next.copies);
+    setDraftTags(next.tags);
+    setCharNameInput("");
+    setCharCopyInput("");
+  };
+
+  const removeChar = (name: string) => {
+    setDraftChars((prev) => prev.filter((c) => c.name !== name));
+    // 同步去掉同名标签，避免删掉误识角色后下方残留同名 tagger/manual 标签
+    setDraftTags((prev) => prev.filter((t) => t.text !== name));
+  };
+
+  const removeCopy = (name: string) => {
+    setDraftCopies((prev) => prev.filter((c) => c.name !== name));
+    setDraftTags((prev) => prev.filter((t) => t.text !== name));
+  };
+
+  const confirmTag = () => {
+    const trimmed = tagInput.trim();
+    if (!trimmed) return;
+    if (trimmed.length > 30) {
+      toast("标签最长 30 字符");
+      return;
+    }
+    setDraftTags((prev) => [
+      ...prev.filter((t) => t.text !== trimmed),
+      { text: trimmed, source: "manual" },
+    ]);
+    setTagInput("");
+  };
+
+  const commitSave = () => {
+    let chars = draftChars;
+    let copies = draftCopies;
+    let tags = draftTags;
+    // 若输入框里敲了内容忘了点「+」就直接点保存，自动顺带提交
+    if (charNameInput.trim()) {
+      const merged = applyCharToDraft(
+        chars,
+        copies,
+        tags,
+        charNameInput,
+        charCopyInput,
+      );
+      chars = merged.chars;
+      copies = merged.copies;
+      tags = merged.tags;
+    }
+    const pendingTag = tagInput.trim();
+    if (pendingTag) {
+      if (pendingTag.length > 30) {
+        toast("标签最长 30 字符");
+        return;
+      }
+      tags = [
+        ...tags.filter((t) => t.text !== pendingTag),
+        { text: pendingTag, source: "manual" },
+      ];
+    }
+    onSave({ tags, characters: chars, copyrights: copies });
+  };
+
+  const gapRect = editing ? gapSlotRect() : null;
+  const viewChars = readItemCharacters(item);
+  const viewCopies = readItemCopyrights(item).filter((c) => c.name !== "原创");
+  const editStandaloneCopies = draftCopies.filter(
+    (cp) => cp.name !== "原创" && !draftChars.some((ch) => ch.copyright === cp.name),
+  );
 
   return (
-    <div className="lib-edit">
-      <div className="lib-edit__mask" onClick={closeWithAutoSave} />
-      <div className="lib-edit__card" role="dialog" aria-label="编辑">
-        <header className="lib-edit__header">
-          <h2 className="lib-edit__title">编辑</h2>
-          <button
-            type="button"
-            className="lib-toolbar__btn"
-            onClick={closeWithAutoSave}
-          >
-            关闭
-          </button>
-        </header>
+    <CardSlot
+      label="标签"
+      delay={delay}
+      ready
+      skeletonHeight={48}
+      editing={editing}
+      headerAction={
+        !ro ? (
+          <CardEditControls
+            editing={editing}
+            onEdit={onStartEdit}
+            onCancel={onCancel}
+            onSave={commitSave}
+          />
+        ) : undefined
+      }
+    >
+      {editing ? (
+        <div className="lib-detail__inline-form">
+          <div className="lib-detail__inline-sub">
+            <span className="lib-detail__inline-sublabel">角色 / 作品</span>
+            {(draftChars.length > 0 || editStandaloneCopies.length > 0) && (
+              <div className="lib-detail__chars lib-detail__chars--edit">
+                {draftChars.map((ch) => (
+                  <span
+                    key={`ech-${ch.tag}-${ch.name}`}
+                    className="lib-detail__char-chip lib-detail__char-chip--edit"
+                  >
+                    <span className="lib-detail__char-name">{ch.name}</span>
+                    {ch.copyright && (
+                      <span className="lib-detail__char-copy">
+                        {ch.copyright}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="lib-detail__tag-remove"
+                      aria-label={`删除角色 ${ch.name}`}
+                      onClick={() => removeChar(ch.name)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {editStandaloneCopies.map((cp) => (
+                  <span
+                    key={`ecp-${cp.tag}-${cp.name}`}
+                    className="lib-detail__copy-chip lib-detail__copy-chip--edit"
+                  >
+                    {cp.name}
+                    <button
+                      type="button"
+                      className="lib-detail__tag-remove"
+                      aria-label={`删除作品 ${cp.name}`}
+                      onClick={() => removeCopy(cp.name)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="lib-detail__inline-add">
+              <input
+                type="text"
+                className="lib-detail__inline-input"
+                placeholder="角色名"
+                value={charNameInput}
+                onChange={(e) => setCharNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    confirmChar();
+                  }
+                }}
+              />
+              <input
+                type="text"
+                className="lib-detail__inline-input"
+                placeholder="作品（选填）"
+                value={charCopyInput}
+                onChange={(e) => setCharCopyInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    confirmChar();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="lib-detail__inline-add-btn"
+                onClick={confirmChar}
+              >
+                + 角色
+              </button>
+            </div>
+          </div>
 
-        <div className="lib-edit__section">
-          <span className="lib-edit__label">
-            标签{" "}
-            <span className="lib-edit__hint">
-              （带标识的前 3 个显示在主界面，拖动调整顺序）
+          <div className="lib-detail__inline-sub">
+            <span className="lib-detail__inline-sublabel">
+              普通标签（带标识的前 3 个显示在主界面，拖动排序）
             </span>
-          </span>
-          <div
-            ref={tagRowRef}
-            className="lib-edit__tags"
-            onDragOver={(e) => {
-              if (dragIndex === null) return;
-              // 整行合法落点：空隙/行尾释放不丢单（dragover 不 preventDefault 则 drop 被禁止）
-              e.preventDefault();
-              // 显示跟随指针（空隙也是合法悬停区）：按槽位模型解析指示线锚点——
-              // 空隙全程同槽，指针微抖不翻转（对比旧「最近中心」在中点处来回跳）
-              const slot = slotAt(e.clientX, e.clientY);
-              if (slot === null) {
-                setOverIndex((cur) => (cur === null ? cur : null));
-                setGap((cur) => (cur === null ? cur : null));
-                return;
-              }
-              setOverIndex((cur) => (cur === slot.at ? cur : slot.at));
-              setGap((cur) =>
-                cur?.at === slot.at && cur.side === slot.side ? cur : slot,
-              );
-            }}
-            onDragLeave={(e) => {
-              if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-              setOverIndex(null);
-              setGap(null);
-            }}
-            onDrop={(e) => {
-              if (dragIndex === null) return;
-              e.preventDefault();
-              // 落点 = 显示的插入位（gap 指示线所在 tag；无指示线 = 自身旁 = 不动）。
-              // 显示即落点：gap 由同指针位置的 onDragOver 维护，二者恒一致。
-              const to = gap ? gap.at : dragIndex;
-              moveTag(dragIndex, to);
-              clearDrag();
-            }}
-          >
-            {item.tags.map((t, i) => {
-              const gapSide = gap && gap.at === i ? gap.side : null;
-              return (
+            <div
+              ref={tagRowRef}
+              className="lib-edit__tags"
+              onDragOver={(e) => {
+                if (dragIndex === null) return;
+                e.preventDefault();
+                const slot = slotAt(e.clientX, e.clientY);
+                if (slot === null) {
+                  setOverIndex((cur) => (cur === null ? cur : null));
+                  setGap((cur) => (cur === null ? cur : null));
+                  return;
+                }
+                setOverIndex((cur) => (cur === slot.at ? cur : slot.at));
+                setGap((cur) =>
+                  cur?.at === slot.at && cur.side === slot.side ? cur : slot,
+                );
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                setOverIndex(null);
+                setGap(null);
+              }}
+              onDrop={(e) => {
+                if (dragIndex === null) return;
+                e.preventDefault();
+                const to = gap ? gap.at : dragIndex;
+                moveTag(dragIndex, to);
+                clearDrag();
+              }}
+            >
+              {draftTags.map((t, i) => {
+                const gapSide = gap && gap.at === i ? gap.side : null;
+                return (
+                  <span
+                    key={`${t.text}-${t.source}`}
+                    className={
+                      "lib-detail__tag" +
+                      (t.source === "auto"
+                        ? " is-auto"
+                        : t.source === "tagger"
+                          ? " is-tagger"
+                          : "") +
+                      (dragIndex === i ? " is-dragging" : "") +
+                      (overIndex === i && dragIndex !== i ? " is-over" : "") +
+                      (gapSide ? ` has-gap-${gapSide}` : "")
+                    }
+                    draggable
+                    title={
+                      t.source === "auto"
+                        ? "识图生成 · 拖动调整顺序"
+                        : t.source === "tagger"
+                          ? "角色识别生成 · 拖动调整顺序"
+                          : "拖动调整顺序"
+                    }
+                    onDragStart={(e) => {
+                      setDragIndex(i);
+                      gapWidthRef.current = e.currentTarget.offsetWidth;
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", t.text);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (overIndex !== i) setOverIndex(i);
+                      if (dragIndex !== null) {
+                        setGap(
+                          dragIndex === i
+                            ? null
+                            : { at: i, side: i > dragIndex ? "right" : "left" },
+                        );
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (e.currentTarget.contains(e.relatedTarget as Node)) {
+                        return;
+                      }
+                      setOverIndex((cur) => (cur === i ? null : cur));
+                      setGap((cur) => (cur?.at === i ? null : cur));
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (dragIndex !== null) moveTag(dragIndex, i);
+                      clearDrag();
+                    }}
+                    onDragEnd={clearDrag}
+                  >
+                    {i < 3 && (
+                      <svg
+                        className="lib-edit__tag-grid-mark"
+                        width="10"
+                        height="10"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20.59 13.41 12 22l-8.59-8.59A2 2 0 0 1 2.83 12V4a2 2 0 0 1 2-2h8a2 2 0 0 1 1.41.59l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                        <circle
+                          cx="7.5"
+                          cy="7.5"
+                          r="1.2"
+                          fill="currentColor"
+                          stroke="none"
+                        />
+                      </svg>
+                    )}
+                    {t.text}
+                    <button
+                      type="button"
+                      className="lib-detail__tag-remove"
+                      aria-label={`删除标签 ${t.text}`}
+                      onClick={() =>
+                        setDraftTags((prev) =>
+                          prev.filter((x) => x.text !== t.text),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+              {gapRect && (
+                <span
+                  className="lib-edit__gap"
+                  style={gapRect}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+            <div className="lib-detail__inline-add">
+              <input
+                type="text"
+                className="lib-detail__inline-input"
+                placeholder="新标签"
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    confirmTag();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="lib-detail__inline-add-btn"
+                onClick={confirmTag}
+              >
+                + 标签
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {(viewChars.length > 0 || viewCopies.length > 0) && (
+            <div className="lib-detail__chars">
+              {viewChars.map((ch) => (
+                <button
+                  key={`ch-${ch.tag}-${ch.name}`}
+                  type="button"
+                  className="lib-detail__char-chip"
+                  title={
+                    `${ch.name}${ch.copyright ? ` · ${ch.copyright}` : ""}` +
+                    (ch.aliases && ch.aliases.length > 0
+                      ? `\n别名：${ch.aliases.join(" / ")}`
+                      : "") +
+                    `\n置信度：${Math.round(ch.conf * 100)}%（点击按该角色筛选）`
+                  }
+                  onClick={() => {
+                    if (ro) return;
+                    if (!characterFilter.includes(ch.name)) {
+                      onSelectCharacter(ch.name);
+                    }
+                  }}
+                >
+                  <span className="lib-detail__char-name">{ch.name}</span>
+                  {ch.copyright && (
+                    <span className="lib-detail__char-copy">
+                      {ch.copyright}
+                    </span>
+                  )}
+                </button>
+              ))}
+              {viewCopies
+                .filter((cp) => !viewChars.some((ch) => ch.copyright === cp.name))
+                .map((cp) => (
+                  <span
+                    key={`cp-${cp.tag}-${cp.name}`}
+                    className="lib-detail__copy-chip"
+                    title={`作品 · 置信度 ${Math.round(cp.conf * 100)}%`}
+                  >
+                    {cp.name}
+                  </span>
+                ))}
+            </div>
+          )}
+          {item.tags.length > 0 ? (
+            <div className="lib-detail__tags">
+              {item.tags.map((t) => (
                 <span
                   key={`${t.text}-${t.source}`}
                   className={
                     "lib-detail__tag" +
-                    (t.source === "auto" ? " is-auto" : "") +
-                    (dragIndex === i ? " is-dragging" : "") +
-                    (overIndex === i && dragIndex !== i ? " is-over" : "") +
-                    (gapSide ? ` has-gap-${gapSide}` : "")
+                    (t.source === "auto"
+                      ? " is-auto"
+                      : t.source === "tagger"
+                        ? " is-tagger"
+                        : "")
                   }
-                  draggable
                   title={
                     t.source === "auto"
-                      ? "识图生成 · 拖动调整顺序"
-                      : "拖动调整顺序"
+                      ? "识图生成"
+                      : t.source === "tagger"
+                        ? "角色识别生成"
+                        : undefined
                   }
-                  onDragStart={(e) => {
-                    setDragIndex(i);
-                    gapWidthRef.current = e.currentTarget.offsetWidth;
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/plain", t.text);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    if (overIndex !== i) setOverIndex(i);
-                    // 指示线：悬停处按插入方向落位（右移=落在该 tag 后，左移=落其前）；
-                    // 悬停自身清空指示线（显示 = 落点：落自身 = 不动，不残留旧 gap）
-                    if (dragIndex !== null) {
-                      setGap(
-                        dragIndex === i
-                          ? null
-                          : { at: i, side: i > dragIndex ? "right" : "left" },
-                      );
-                    }
-                  }}
-                  onDragLeave={(e) => {
-                    // 移到子元素（图形标识/文字/×）不算离开，避免高亮闪烁
-                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-                    setOverIndex((cur) => (cur === i ? null : cur));
-                    setGap((cur) => (cur?.at === i ? null : cur));
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation(); // 容器兜底 drop 不重复解析
-                    if (dragIndex !== null) moveTag(dragIndex, i);
-                    clearDrag();
-                  }}
-                  onDragEnd={clearDrag}
                 >
-                  {i < 3 && (
-                    /* 图形标识：该 tag 会显示在主界面缩略图下（前 3 个，随拖动实时变化） */
-                    <svg
-                      className="lib-edit__tag-grid-mark"
-                      width="10"
-                      height="10"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M20.59 13.41 12 22l-8.59-8.59A2 2 0 0 1 2.83 12V4a2 2 0 0 1 2-2h8a2 2 0 0 1 1.41.59l8.59 8.59a2 2 0 0 1 0 2.82z" />
-                      <circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none" />
-                    </svg>
-                  )}
                   {t.text}
-                  <button
-                    type="button"
-                    className="lib-detail__tag-remove"
-                    aria-label={`删除标签 ${t.text}`}
-                    onClick={() => removeTag([item.id], t.text)}
-                  >
-                    ×
-                  </button>
                 </span>
-              );
-            })}
-            {/* 落位空位 ghost：虚线框标出插入槽位（绝对定位，不推动布局） */}
-            {gapRect && (
-              <span
-                className="lib-edit__gap"
-                style={gapRect}
-                aria-hidden="true"
-              />
-            )}
+              ))}
+            </div>
+          ) : (
+            <p className="lib-detail__muted">无标签</p>
+          )}
+          <div className="lib-detail__vision-status">
+            {item.visionVersion === -1
+              ? item.visionAt
+                ? `识图失败 · ${formatVisionTime(item.visionAt)}`
+                : "识图失败"
+              : item.visionAt
+                ? `已识图 · ${formatVisionTime(item.visionAt)}`
+                : "未识图"}
+            {item.taggerAt ? ` · 已识别角色` : ""}
           </div>
-          <div className="lib-batchbar__item">
-            <input
-              className="lib-batchbar__input"
-              placeholder="新标签"
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") confirmTag();
-              }}
-            />
-            <button type="button" className="lib-toolbar__btn" onClick={confirmTag}>
-              加标签
-            </button>
-          </div>
-        </div>
-
-        <div className="lib-edit__section">
-          <span className="lib-edit__label">描述（覆盖写）</span>
-          <textarea
-            className="lib-edit__note"
-            value={desc}
-            onChange={(e) => setDescValue(e.target.value)}
-            onBlur={() => setDescription([item.id], desc)}
-          />
-          <button
-            type="button"
-            className="lib-toolbar__btn"
-            onClick={saveDesc}
-          >
-            保存描述
-          </button>
-        </div>
-
-        <div className="lib-edit__section">
-          <span className="lib-edit__label">备注（覆盖写）</span>
-          <textarea
-            className="lib-edit__note"
-            value={note}
-            onChange={(e) => setNoteValue(e.target.value)}
-            onBlur={() => setNote([item.id], note)}
-          />
-          <button
-            type="button"
-            className="lib-toolbar__btn"
-            onClick={saveNote}
-          >
-            保存备注
-          </button>
-        </div>
-
-        <div className="lib-edit__section">
-          <button
-            type="button"
-            className="lib-toolbar__btn"
-            onClick={() => setStarred([item.id], !item.starred)}
-          >
-            {item.starred ? "取消标星" : "标星"}
-          </button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </CardSlot>
   );
 }
 
@@ -787,13 +1507,29 @@ export function DetailView({
   const setDetail = useLibraryStore((s) => s.setDetail);
   const setStarred = useLibraryStore((s) => s.setStarred);
   const addTag = useLibraryStore((s) => s.addTag);
+  const setDescription = useLibraryStore((s) => s.setDescription);
+  const setNote = useLibraryStore((s) => s.setNote);
+  const updateItemBasicFields = useLibraryStore((s) => s.updateItemBasicFields);
+  const updateItemTagsAndChars = useLibraryStore((s) => s.updateItemTagsAndChars);
   const reanalyzeVisionItem = useLibraryStore((s) => s.reanalyzeVisionItem);
+  const startTaggerQueue = useLibraryStore((s) => s.startTaggerQueue);
+  const openCharacterRescue = useLibraryStore((s) => s.openCharacterRescue);
+  const setCharacterFilter = useLibraryStore((s) => s.setCharacterFilter);
+  const characterFilter = useLibraryStore((s) => s.characterFilter);
+  const taggerRunning = useLibraryStore((s) => s.tagger.running);
   const allItems = useLibraryStore((s) => s.items);
   const current = useLibraryStore((s) => s.current);
   const navigate = useNavigate();
-  const [editing, setEditing] = useState(false);
+  /** 原位编辑当前激活的板块（一次只编一块，Esc 优先退出编辑不关详情页） */
+  const [editSection, setEditSection] = useState<
+    "basic" | "tags" | "desc" | "note" | null
+  >(null);
+  const [draftDesc, setDraftDesc] = useState("");
+  const [draftNote, setDraftNote] = useState("");
   /** M3.7 旋转中（派生旋转位图的短暂窗口：派生期间禁用按钮防重入） */
   const [rotating, setRotating] = useState(false);
+  /** 「角色」下拉展开态（识别角色 / 捞同角色打标收成一枚触发器，口径同「送出」） */
+  const [charMenuOpen, setCharMenuOpen] = useState(false);
   /** 「送出」下拉展开态（2026-09-11 用户反馈：原「送去分析/送去画布/送去排版」
    *  三枚按钮收成一枚触发器，悬停或聚焦后在下方展开下拉选目的地） */
   const [sendOpen, setSendOpen] = useState(false);
@@ -874,6 +1610,7 @@ export function DetailView({
   const [flipOrigin, setFlipOrigin] = useState<FlipRect | null>(null);
   const urlRef = useRef<string | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const sideRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   /** 当前条目宽高（索引优先于 imgRef.naturalWidth，原图可能未解码） */
   const itemDimsRef = useRef<{ width: number | null; height: number | null }>({
@@ -885,11 +1622,32 @@ export function DetailView({
   /** FLIP 只在 overlay 首次挂载播一次（键盘导航/相似图跳转不重播） */
   const flipPlayedRef = useRef(false);
   const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 查看器（M3.3.4）：图片解码后才启用；滚轮缩放（光标锚定）＋ 空格拖拽平移，口径同 M4 画布 */
-  const [view, setView] = useState<{ x: number; y: number; zoom: number }>({
+  /** 查看器（M3.3.4）：图片解码后才启用；滚轮平滑缩放（光标锚定）＋ 拖拽平移（直写 DOM 避免逐帧全页重渲染） */
+  const viewRef = useRef<{ x: number; y: number; zoom: number }>({
     x: 0,
     y: 0,
     zoom: 1,
+  });
+  const zoomAnimRef = useRef<{
+    rafId: number;
+    lastTime: number;
+    mode: "anchor" | "target";
+    speed: number;
+    targetZoom: number;
+    anchorX: number;
+    anchorY: number;
+    targetX: number;
+    targetY: number;
+  }>({
+    rafId: 0,
+    lastTime: 0,
+    mode: "anchor",
+    speed: VIEW_ZOOM_SPEED,
+    targetZoom: 1,
+    anchorX: 0,
+    anchorY: 0,
+    targetX: 0,
+    targetY: 0,
   });
   const [imgLoaded, setImgLoaded] = useState(false);
   const [panning, setPanning] = useState(false);
@@ -929,8 +1687,31 @@ export function DetailView({
   const switchSafetyRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const switchingRef = useRef(false);
   switchingRef.current = switching;
-  const viewRef = useRef(view);
-  viewRef.current = view;
+  /** 立即取消正在进行的缩放/视图平滑动画 */
+  const stopZoomAnim = useCallback(() => {
+    const anim = zoomAnimRef.current;
+    if (anim.rafId !== 0) {
+      cancelAnimationFrame(anim.rafId);
+      anim.rafId = 0;
+    }
+    anim.lastTime = 0;
+  }, []);
+  /** 同步视图到 ref 与 img transform（高频帧直写 DOM，零 React 重渲染） */
+  const applyViewDom = useCallback((v: { x: number; y: number; zoom: number }) => {
+    viewRef.current = v;
+    const img = imgRef.current;
+    if (img) {
+      img.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
+    }
+  }, []);
+  /** 瞬时落位（初始化适配 / 换图 / 旋转盒变化）：先停残余缩放动画再直写 */
+  const applyViewImmediate = useCallback(
+    (v: { x: number; y: number; zoom: number }) => {
+      stopZoomAnim();
+      applyViewDom(v);
+    },
+    [stopZoomAnim, applyViewDom],
+  );
   /** 上一个条目的原图尺寸（换图瞬间捕获，用于淡出中的旧图保持原盒） */
   const prevItemDimsRef = useRef<{ width: number | null; height: number | null }>({
     width: null,
@@ -1028,6 +1809,8 @@ export function DetailView({
       const prev = displayRef.current;
       if (prev && prev !== next) {
         if (navTransitionRef.current) {
+          // 先拍下旧图视图，再算新图 fit（避免同步更新 viewRef 后把新视图误赋给淡出旧图）
+          const oldView = { ...viewRef.current };
           // 新条目首个展示提交：立即按索引尺寸算新 fit 并切换 view——
           // 否则新图先按上一张的视图渲染、解码完成才挪到中间（慢读时可见一帧错位）
           const stage = stageRef.current;
@@ -1035,12 +1818,12 @@ export function DetailView({
             const f = computeFitForDims(stage, boxDims);
             if (f) {
               viewDimsKeyRef.current = dimsKeyOf(boxDims);
-              setView(f);
+              applyViewImmediate(f);
             }
           }
           fadingRef.current = prev;
           setPrevSrc(prev);
-          setPrevView(viewRef.current);
+          setPrevView(oldView);
           setPrevDims({ ...oldDimsForFadeRef.current });
           setSwitching(true);
           // 内容加载兜底：正常由新源 onLoad/onError 触发 startSwitchFade
@@ -1056,7 +1839,7 @@ export function DetailView({
       displayDimsRef.current = { ...boxDims };
       setDisplayDims({ ...boxDims });
     },
-    [finishSwitchFade],
+    [finishSwitchFade, applyViewImmediate],
   );
 
   // 加载链路（M3.3.3/迭代）：与打开详情页同一套——thumb 与原图两路并行、
@@ -1170,10 +1953,12 @@ export function DetailView({
   // 换图（←/→ / 相似图跳转）：旧图保留显示（不重置 view/display），
   // 查看器立即锁定（就绪前禁用缩放/平移），等新缩略图就绪后交叉淡出
   useEffect(() => {
+    stopZoomAnim();
     setImgLoaded(false);
     setPanning(false);
     panRef.current = null;
     viewInitializedRef.current = false;
+    if (similarRef.current) similarRef.current.scrollLeft = 0;
     /* M3.7：换条目 → 内存旋转累计归零（上一张的旋转已在 LibraryPage 的切图 flush 里落盘）。
        同时清"当前 view 是按哪个盒算的"，让新条目的首个 fit 必定执行 */
     turnsRef.current = 0;
@@ -1198,7 +1983,7 @@ export function DetailView({
     setPrevSrc(null);
     setPrevView(null);
     setPrevDims(null);
-  }, [itemId]);
+  }, [itemId, stopZoomAnim]);
 
   /* M3.7：落盘旋转会改写 mtime（同名文件重写）——那一刻内存旋转已落进磁盘，
      累计次数随之归零，加载 effect 按新文件的真实朝向重新摆盒子 */
@@ -1207,15 +1992,16 @@ export function DetailView({
     viewDimsKeyRef.current = "";
   }, [itemId, item?.mtime]);
 
-  // 卸载（关闭详情）：回收展示/挂起/淡出中的全部 objectURL
+  // 卸载（关闭详情）：停止缩放动画并回收展示/挂起/淡出中的全部 objectURL
   useEffect(() => {
     return () => {
+      stopZoomAnim();
       if (displayRef.current) URL.revokeObjectURL(displayRef.current);
       if (fadingRef.current) URL.revokeObjectURL(fadingRef.current);
       for (const u of heldRef.current) URL.revokeObjectURL(u);
       heldRef.current = [];
     };
-  }, []);
+  }, [stopZoomAnim]);
 
   /** 内容盒适配视图：整图可见并居中（口径同 M4 fitToContainer；初始态与 FLIP 终位一致） */
   const fitView = useCallback((): { x: number; y: number; zoom: number } | null => {
@@ -1233,32 +2019,155 @@ export function DetailView({
     });
   }, []);
 
-  // 滚轮缩放：光标锚定，缩放前后光标下像素不动（React onWheel 为 passive，原生监听）
+  /** 缩放/视图平滑动画步进（帧率无关指数缓动；滚轮缩放走对数空间并逐帧锁死光标下像素） */
+  const stepZoom = useCallback(
+    (now: number) => {
+      const anim = zoomAnimRef.current;
+      const cur = viewRef.current;
+      const dt =
+        anim.lastTime > 0
+          ? Math.min(0.05, Math.max(0.001, (now - anim.lastTime) / 1000))
+          : 1 / 60;
+      anim.lastTime = now;
+      const alpha = 1 - Math.exp(-anim.speed * dt);
+
+      if (anim.mode === "anchor") {
+        const relDiff =
+          Math.abs(anim.targetZoom - cur.zoom) / Math.max(cur.zoom, 0.01);
+        const done = relDiff < 0.0012;
+        const nextZoom = done
+          ? anim.targetZoom
+          : Math.exp(
+              Math.log(cur.zoom) +
+                (Math.log(anim.targetZoom) - Math.log(cur.zoom)) * alpha,
+            );
+        const wx = (anim.anchorX - cur.x) / cur.zoom;
+        const wy = (anim.anchorY - cur.y) / cur.zoom;
+        applyViewDom({
+          x: anim.anchorX - wx * nextZoom,
+          y: anim.anchorY - wy * nextZoom,
+          zoom: nextZoom,
+        });
+        if (done) {
+          anim.rafId = 0;
+          anim.lastTime = 0;
+          return;
+        }
+      } else {
+        const dx = anim.targetX - cur.x;
+        const dy = anim.targetY - cur.y;
+        const dz = anim.targetZoom - cur.zoom;
+        const done =
+          Math.abs(dx) < 0.35 &&
+          Math.abs(dy) < 0.35 &&
+          Math.abs(dz) / Math.max(cur.zoom, 0.01) < 0.0012;
+        if (done) {
+          applyViewDom({
+            x: anim.targetX,
+            y: anim.targetY,
+            zoom: anim.targetZoom,
+          });
+          anim.rafId = 0;
+          anim.lastTime = 0;
+          return;
+        }
+        applyViewDom({
+          x: cur.x + dx * alpha,
+          y: cur.y + dy * alpha,
+          zoom: cur.zoom + dz * alpha,
+        });
+      }
+      anim.rafId = requestAnimationFrame(stepZoom);
+    },
+    [applyViewDom],
+  );
+
+  /** 平滑过渡到目标视图（适配窗口 / 1:1 按钮用，屏幕空间严格直线过渡无弧线漂移） */
+  const animateToView = useCallback(
+    (target: { x: number; y: number; zoom: number }) => {
+      const anim = zoomAnimRef.current;
+      anim.mode = "target";
+      anim.speed = VIEW_ZOOM_SPEED;
+      anim.targetX = target.x;
+      anim.targetY = target.y;
+      anim.targetZoom = target.zoom;
+      if (anim.rafId === 0) {
+        anim.lastTime = 0;
+        anim.rafId = requestAnimationFrame(stepZoom);
+      }
+    },
+    [stepZoom],
+  );
+
+  const hasItem = item != null;
+
+  // 滚轮平滑缩放：光标锚定，缩放全程光标下像素不动（React onWheel 为 passive，原生监听）
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (!imgLoadedRef.current || switchingRef.current) return;
+      if (e.deltaY === 0) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
-      setView((prev) => {
-        const newZoom = Math.min(
-          VIEW_MAX_ZOOM,
-          Math.max(VIEW_MIN_ZOOM, prev.zoom * Math.exp(-e.deltaY * VIEW_WHEEL_FACTOR)),
-        );
-        if (newZoom === prev.zoom) return prev;
-        const wx = (px - prev.x) / prev.zoom;
-        const wy = (py - prev.y) / prev.zoom;
-        return { x: px - wx * newZoom, y: py - wy * newZoom, zoom: newZoom };
-      });
+      const normDelta = Math.max(
+        -300,
+        Math.min(300, normalizeWheelDelta(e.deltaY, e.deltaMode, 280, 32)),
+      );
+      const isDiscrete = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 48;
+      const anim = zoomAnimRef.current;
+      const curZoom = viewRef.current.zoom;
+      let baseZoom =
+        anim.rafId !== 0 && anim.mode === "anchor" ? anim.targetZoom : curZoom;
+      // 反向滚轮立即清掉反方向残余缩放目标，反向跟手无拖尾
+      if (
+        anim.rafId !== 0 &&
+        anim.mode === "anchor" &&
+        (anim.targetZoom - curZoom) * -normDelta < 0
+      ) {
+        baseZoom = curZoom;
+      }
+      const nextTarget = Math.min(
+        VIEW_MAX_ZOOM,
+        Math.max(
+          VIEW_MIN_ZOOM,
+          baseZoom * Math.exp(-normDelta * VIEW_WHEEL_FACTOR),
+        ),
+      );
+      if (
+        anim.rafId === 0 &&
+        Math.abs(nextTarget - curZoom) / Math.max(curZoom, 0.01) < 0.0005
+      ) {
+        return;
+      }
+      anim.mode = "anchor";
+      anim.speed = isDiscrete ? VIEW_ZOOM_SPEED : VIEW_ZOOM_TRACKPAD_SPEED;
+      anim.targetZoom = nextTarget;
+      anim.anchorX = px;
+      anim.anchorY = py;
+      if (anim.rafId === 0) {
+        anim.lastTime = 0;
+        anim.rafId = requestAnimationFrame(stepZoom);
+      }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [hasItem, stepZoom]);
 
-  /** 1:1 实际像素：以内容盒中心为锚切换（口径同 M4 zoomToActual） */
+  // 详情页右侧信息栏平滑竖向滚动（相似图横向条与可滚 textarea 会自动优先消费不冲突）
+  useEffect(() => {
+    const el = sideRef.current;
+    if (!el) return;
+    return attachSmoothWheelScroll(el, {
+      axis: "y",
+      multiplier: 1,
+      speed: 14,
+    });
+  }, [hasItem]);
+
+  /** 1:1 实际像素：以内容盒中心为锚平滑切换（口径同 M4 zoomToActual） */
   const zoomToActual = () => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -1269,17 +2178,16 @@ export function DetailView({
     const contentH = stage.clientHeight - padTop - (parseFloat(cs.paddingBottom) || 0);
     const cx = padLeft + contentW / 2;
     const cy = padTop + contentH / 2;
-    setView((prev) => {
-      const wx = (cx - prev.x) / prev.zoom;
-      const wy = (cy - prev.y) / prev.zoom;
-      return { x: cx - wx, y: cy - wy, zoom: 1 };
-    });
+    const cur = viewRef.current;
+    const wx = (cx - cur.x) / cur.zoom;
+    const wy = (cy - cur.y) / cur.zoom;
+    animateToView({ x: cx - wx, y: cy - wy, zoom: 1 });
   };
 
-  /** 适配窗口：整图可见并居中 */
+  /** 适配窗口：整图可见并平滑居中 */
   const fitNow = () => {
     const f = fitView();
-    if (f) setView(f);
+    if (f) animateToView(f);
   };
 
   /**
@@ -1290,12 +2198,13 @@ export function DetailView({
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !imgLoaded || switching) return;
     if (imgRef.current && e.target === imgRef.current) return;
+    stopZoomAnim();
     panRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: view.x,
-      originY: view.y,
+      originX: viewRef.current.x,
+      originY: viewRef.current.y,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
     setPanning(true);
@@ -1304,11 +2213,11 @@ export function DetailView({
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const pan = panRef.current;
     if (!pan || e.pointerId !== pan.pointerId) return;
-    setView((prev) => ({
+    applyViewDom({
       x: pan.originX + (e.clientX - pan.startX),
       y: pan.originY + (e.clientY - pan.startY),
-      zoom: prev.zoom,
-    }));
+      zoom: viewRef.current.zoom,
+    });
   };
 
   const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1344,7 +2253,7 @@ export function DetailView({
    * 原实现即置于该 return 之后）。故此处按 `foreign`/`items` 就地取导航域，不引用 `item`。
    */
   useEffect(() => {
-    if (editing) return;
+    if (editSection !== null) return;
     // 导航域 = 详情页实际展示的那一批：只读模式是外库本批命中（foreign.items），
     // 普通模式是 LibraryPage 传来的 items（已按当前检索/排序整理过的网格集）——
     // 注意**不能用 store 的 items**：那是未过滤全集，会让 ←/→ 跳到看不见的图上。
@@ -1366,7 +2275,20 @@ export function DetailView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [foreign, items, detailId, editing, setDetail]);
+  }, [foreign, items, detailId, editSection, setDetail]);
+
+  // 原位编辑态 Esc 拦截：只退出当前板块编辑，不关详情页（capture 阶段先于 LibraryPage window Esc）
+  useEffect(() => {
+    if (editSection === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setEditSection(null);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [editSection]);
 
   // 选词转 tag（M3.5.3）：描述卡内划词 → 浮钮；关闭条件 = 外部 mousedown / Esc（stopPropagation，不冒泡到页面级 Esc 层）/ item 变化
   useEffect(() => {
@@ -1393,7 +2315,10 @@ export function DetailView({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- closeTagify 为稳定闭包
   }, [tagify]);
   useEffect(() => {
-    setTagify(null); // 左右切图后浮钮不残留
+    setTagify(null); // 左右切图后浮钮、下拉菜单与原位编辑态不残留
+    setCharMenuOpen(false);
+    setSendOpen(false);
+    setEditSection(null);
   }, [item?.id]);
   useEffect(
     () => () => {
@@ -1582,19 +2507,20 @@ export function DetailView({
   };
 
   /**
-   * 送出下拉的 Esc 分层关闭：capture 阶段拦截并 stopPropagation，
+   * 顶部动作下拉（角色 / 送出）的 Esc 分层关闭：capture 阶段拦截并 stopPropagation，
    * 避免连带触发 LibraryPage 的 window Esc（关掉整个详情）——口径同 tagify 浮钮。
    */
   useEffect(() => {
-    if (!sendOpen) return;
+    if (!sendOpen && !charMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       setSendOpen(false);
+      setCharMenuOpen(false);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [sendOpen]);
+  }, [sendOpen, charMenuOpen]);
 
   /**
    * 大图拖拽送出（R4）：与网格缩略图同一 payload 口径——拖的条目在多选集合内
@@ -1623,25 +2549,21 @@ export function DetailView({
     [item, allItems, ro, foreign],
   );
 
-  // 相似图条滚轮 → 横向滚动（2026-08-23 用户口径）：悬停相似图框时滚轮不再滚动
-  // 详情页/页面，改滚相似图条；仅当条可横向滚动时接管（不可滚则放行不劫持）。
-  // React onWheel 为 passive、preventDefault 无效，沿用原生监听口径（同滚轮缩放）。
+  // 相似图条滚轮 → 平滑横向滚动（2026-08-23 用户口径）：悬停相似图框时滚轮不再滚动
+  // 详情页/页面，改平滑横滚相似图条；仅当条可横向滚动时接管并阻止冒泡到右侧信息栏。
   const similarRef = useRef<HTMLDivElement | null>(null);
   const hasSimilar = similar.length > 0;
   useEffect(() => {
     const el = similarRef.current;
     if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth) return;
-      if (e.deltaY === 0 && e.deltaX === 0) return;
-      e.preventDefault();
-      const factor =
-        e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1;
-      el.scrollLeft += (e.deltaY + e.deltaX) * factor;
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [hasSimilar]);
+    return attachSmoothWheelScroll(el, {
+      axis: "x",
+      multiplier: 1.05,
+      speed: 14,
+      stopPropagation: true,
+      alwaysPreventWhenScrollable: true,
+    });
+  }, [hasSimilar, hasItem]);
 
   /** 基本信息行：内置语义字段（§7.1 表序）+ 自定义字段（extra，label 取 fieldConfig） */
   const basicRows = useMemo(() => {
@@ -1762,19 +2684,8 @@ export function DetailView({
   const analyzed = item.meanLuma != null && item.meanSat != null;
   /** 当前展示源（thumb 或原图；换图时保留旧图直到新缩略图交叉淡出） */
   const imageSrc = displaySrc;
-  /** ←/→ 与相似图的导航域：只读模式是该库的命中条目，否则是当前筛选集 */
-  const navItems = ro ? foreign.items : items;
-  const prevIdx =
-    navItems.length > 0
-      ? (navItems.findIndex((i) => i.id === item.id) - 1 + navItems.length) %
-        navItems.length
-      : -1;
-  const nextIdx =
-    navItems.length > 0
-      ? (navItems.findIndex((i) => i.id === item.id) + 1) % navItems.length
-      : -1;
   /**
-   * 换图入口（←/→ 与相似图格子共用）：只读模式在 foreign.items 内换 index（不碰 store），
+   * 换图入口（相似图格子跳转）：只读模式在 foreign.items 内换 index（不碰 store），
    * 普通模式照旧 `setDetail(id)`。
    */
   const goToItem = (id: string) => {
@@ -1833,7 +2744,7 @@ export function DetailView({
                     const f = fitView();
                     if (f) {
                       viewDimsKeyRef.current = key;
-                      setView(f);
+                      applyViewImmediate(f);
                     }
                   }
                   // 切换期：解码完成才启动交叉淡出（淡出播完才算就绪）；打开/原图直换直接就绪
@@ -1845,7 +2756,7 @@ export function DetailView({
                   if (switching) startSwitchFade();
                 }}
                 style={{
-                  transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+                  transform: `translate(${viewRef.current.x}px, ${viewRef.current.y}px) scale(${viewRef.current.zoom})`,
                 }}
               />
               {prevSrc && prevView && prevDims && (
@@ -1917,44 +2828,8 @@ export function DetailView({
           )}
         </div>
 
-        <div className="lib-detail-side">
+        <div className="lib-detail-side" ref={sideRef}>
           <div className="lib-detail__actions">
-            <IconButton
-              label="上一张"
-              onClick={() => prevIdx >= 0 && goToItem(navItems[prevIdx].id)}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <polyline points="15 18 9 12 15 6" />
-              </svg>
-            </IconButton>
-            <IconButton
-              label="下一张"
-              onClick={() => nextIdx >= 0 && goToItem(navItems[nextIdx].id)}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <polyline points="9 18 15 12 9 6" />
-              </svg>
-            </IconButton>
             {/* PR-007：标星写的是当前库索引，跨库只读查看下不渲染 */}
             {!ro && (
               <IconButton
@@ -1995,6 +2870,106 @@ export function DetailView({
                 <path d="M13.1 15.6 15.5 18" />
               </svg>
             </IconButton>
+            {/* 本地角色识别 + 捞同角色兜底：收成一枚触发器下拉菜单（口径同「送出」）；
+                PR-007：跨库只读查看下不渲染 */}
+            {!ro && (
+              <div
+                className={"lib-detail__send" + (charMenuOpen ? " is-open" : "")}
+                onMouseEnter={() => setCharMenuOpen(true)}
+                onMouseLeave={() => setCharMenuOpen(false)}
+                onFocus={() => setCharMenuOpen(true)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setCharMenuOpen(false);
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  className="lib-detail__iconbtn"
+                  aria-label="角色操作"
+                  aria-haspopup="menu"
+                  aria-expanded={charMenuOpen}
+                  onClick={() => setCharMenuOpen(true)}
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M5 20a7 7 0 0 1 14 0" />
+                  </svg>
+                </button>
+                <div className="lib-detail__send-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={taggerRunning}
+                    title="本地零费用识别角色"
+                    onClick={() => {
+                      if (taggerRunning) return;
+                      setCharMenuOpen(false);
+                      void startTaggerQueue([item.id]);
+                    }}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="8" r="4" />
+                      <path d="M5 20a7 7 0 0 1 14 0" />
+                      <path d="M18.5 3.5v3M17 5h3" />
+                    </svg>
+                    {taggerRunning ? "角色识别中…" : "识别角色"}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title="捞同角色候选并批量打标"
+                    onClick={() => {
+                      setCharMenuOpen(false);
+                      const topChar = readItemCharacters(item)[0];
+                      openCharacterRescue([item.id], {
+                        initialName: topChar?.name,
+                        initialCopyright: topChar?.copyright,
+                      });
+                    }}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="9" cy="7" r="3" />
+                      <path d="M3 19a6 6 0 0 1 12 0" />
+                      <circle cx="17" cy="9" r="2.5" />
+                      <path d="M15.5 19h5.5a4.5 4.5 0 0 0-4.5-4.5" />
+                    </svg>
+                    捞同角色打标
+                  </button>
+                </div>
+              </div>
+            )}
             {/* PR-007：识图重跑入的是当前库队列，跨库只读查看下不渲染 */}
             {!ro && (
               <IconButton label="重新识图" onClick={handleReanalyze}>
@@ -2013,25 +2988,6 @@ export function DetailView({
                   <path d="M23 4v6h-6" />
                   <path d="M1 20v-6h6" />
                   <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-                </svg>
-              </IconButton>
-            )}
-            {/* PR-007：编辑（tag/备注/描述/标星）写的是当前库索引，跨库只读查看下不渲染 */}
-            {!ro && (
-              <IconButton label="编辑" onClick={() => setEditing(true)}>
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z" />
-                  <path d="M20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
                 </svg>
               </IconButton>
             )}
@@ -2226,134 +3182,181 @@ export function DetailView({
             )}
           </CardSlot>
 
-          <CardSlot label="基本信息" delay={75} ready skeletonHeight={140}>
-            {basicRows.length > 0 ? (
-              <div className="lib-detail__basic">
-                {basicRows.map((r) =>
-                  r.url ? (
-                    <div key={r.label} className="lib-detail__basic-row lib-detail__basic-row--url">
-                      <span className="lib-detail__basic-label">{r.label}</span>
-                      <span className="lib-detail__url">
-                        <input
-                          className="lib-detail__url-field"
-                          type="text"
-                          readOnly
-                          value={r.value}
-                          title={r.value}
-                          aria-label={r.label}
-                          onFocus={(e) => e.currentTarget.select()}
-                          // ←/→ 留给框内移动光标，不冒泡到详情页的切图快捷键
-                          onKeyDown={(e) => {
-                            if (e.key === "ArrowLeft" || e.key === "ArrowRight") e.stopPropagation();
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="lib-detail__url-open"
-                          title="在新标签页打开"
-                          aria-label={`在新标签页打开${r.label}`}
-                          onClick={() => window.open(r.url, "_blank", "noopener,noreferrer")}
-                        >
-                          <svg
-                            width="13"
-                            height="13"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.8"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M14 4h6v6" />
-                            <path d="M20 4 10 14" />
-                            <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-                          </svg>
-                        </button>
-                      </span>
-                    </div>
-                  ) : (
-                    <div key={r.label} className="lib-detail__basic-row">
-                      <span className="lib-detail__basic-label">{r.label}</span>
-                      <span className="lib-detail__basic-value">{r.value}</span>
-                    </div>
-                  ),
-                )}
-              </div>
-            ) : (
-              <p className="lib-detail__muted">尚无识图信息</p>
-            )}
-          </CardSlot>
+          <BasicInfoCard
+            item={item}
+            ro={ro}
+            delay={75}
+            editing={editSection === "basic"}
+            basicRows={basicRows}
+            onStartEdit={() => {
+              closeTagify();
+              setEditSection("basic");
+            }}
+            onCancel={() => setEditSection(null)}
+            onSave={(fieldsPatch, extraPatch) => {
+              updateItemBasicFields(item.id, fieldsPatch, extraPatch);
+              setEditSection(null);
+              toast("基本信息已保存");
+            }}
+          />
 
-          <CardSlot label="标签" delay={100} ready skeletonHeight={48}>
-            {item.tags.length > 0 ? (
-              <div className="lib-detail__tags">
-                {item.tags.map((t) => (
-                  <span
-                    key={`${t.text}-${t.source}`}
-                    className={
-                      "lib-detail__tag" + (t.source === "auto" ? " is-auto" : "")
+          <TagsCard
+            item={item}
+            ro={ro}
+            delay={100}
+            editing={editSection === "tags"}
+            characterFilter={characterFilter}
+            onSelectCharacter={(name) => {
+              setCharacterFilter(name);
+              onClose();
+            }}
+            onStartEdit={() => {
+              closeTagify();
+              setEditSection("tags");
+            }}
+            onCancel={() => setEditSection(null)}
+            onSave={(payload) => {
+              updateItemTagsAndChars(item.id, payload);
+              setEditSection(null);
+              toast("标签已保存");
+            }}
+          />
+
+          <CardSlot
+            label="描述"
+            delay={125}
+            ready
+            skeletonHeight={88}
+            editing={editSection === "desc"}
+            headerAction={
+              !ro ? (
+                <CardEditControls
+                  editing={editSection === "desc"}
+                  onEdit={() => {
+                    closeTagify();
+                    setDraftDesc(item.description);
+                    setEditSection("desc");
+                  }}
+                  onCancel={() => setEditSection(null)}
+                  onSave={() => {
+                    if (draftDesc !== item.description) {
+                      setDescription([item.id], draftDesc);
                     }
-                    title={t.source === "auto" ? "识图生成" : undefined}
-                  >
-                    {t.text}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="lib-detail__muted">无标签</p>
-            )}
-            <div className="lib-detail__vision-status">
-              {item.visionVersion === -1
-                ? item.visionAt
-                  ? `识图失败 · ${formatVisionTime(item.visionAt)}`
-                  : "识图失败"
-                : item.visionAt
-                  ? `已识图 · ${formatVisionTime(item.visionAt)}`
-                  : "未识图"}
-            </div>
-          </CardSlot>
-
-          <CardSlot label="描述" delay={125} ready skeletonHeight={88}>
-            {/* 纯展示模型返回文本（用户反馈 2026-08-17）；编辑入口在编辑小窗。
-                划词可转标签（M3.5.3）：容器 mousedown/click stopPropagation 防误关详情 */}
-            <p
-              ref={descRef}
-              className="lib-detail__note-preview"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
-              onMouseUp={handleDescMouseUp}
-            >
-              {item.description || "无描述"}
-            </p>
-            {/* PR-007：「+ 转为标签」写当前库索引，跨库只读查看下不渲染 */}
-            {tagify && !ro && (
-              <button
-                ref={tagifyBtnRef}
-                type="button"
-                className={
-                  "lib-detail__tagify" +
-                  (tagifyLeaving ? " is-leaving" : "") +
-                  (tagifyDisabled ? " is-disabled" : "")
-                }
-                style={{ top: tagify.y, left: tagify.x }}
-                title={tagifyDisabled ?? undefined}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (tagifyDisabled) return;
-                  addTag([item.id], tagify.text);
-                  window.getSelection()?.removeAllRanges();
-                  closeTagify();
+                    setEditSection(null);
+                    toast("描述已保存");
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            {editSection === "desc" ? (
+              <textarea
+                className="lib-detail__inline-textarea"
+                rows={4}
+                autoFocus
+                placeholder="输入图片描述…"
+                value={draftDesc}
+                onChange={(e) => setDraftDesc(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    if (draftDesc !== item.description) {
+                      setDescription([item.id], draftDesc);
+                    }
+                    setEditSection(null);
+                    toast("描述已保存");
+                  }
                 }}
-              >
-                + 转为标签
-              </button>
+              />
+            ) : (
+              <>
+                {/* 划词可转标签（M3.5.3）：容器 mousedown/click stopPropagation 防误关详情 */}
+                <p
+                  ref={descRef}
+                  className="lib-detail__note-preview"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  onMouseUp={handleDescMouseUp}
+                >
+                  {item.description || "无描述"}
+                </p>
+                {/* PR-007：「+ 转为标签」写当前库索引，跨库只读查看下不渲染 */}
+                {tagify && !ro && (
+                  <button
+                    ref={tagifyBtnRef}
+                    type="button"
+                    className={
+                      "lib-detail__tagify" +
+                      (tagifyLeaving ? " is-leaving" : "") +
+                      (tagifyDisabled ? " is-disabled" : "")
+                    }
+                    style={{ top: tagify.y, left: tagify.x }}
+                    title={tagifyDisabled ?? undefined}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (tagifyDisabled) return;
+                      addTag([item.id], tagify.text);
+                      window.getSelection()?.removeAllRanges();
+                      closeTagify();
+                    }}
+                  >
+                    + 转为标签
+                  </button>
+                )}
+              </>
             )}
           </CardSlot>
 
-          <CardSlot label="备注" delay={175} ready skeletonHeight={48}>
-            <p className="lib-detail__note-preview">{item.note || "无备注"}</p>
+          <CardSlot
+            label="备注"
+            delay={175}
+            ready
+            skeletonHeight={48}
+            editing={editSection === "note"}
+            headerAction={
+              !ro ? (
+                <CardEditControls
+                  editing={editSection === "note"}
+                  onEdit={() => {
+                    closeTagify();
+                    setDraftNote(item.note);
+                    setEditSection("note");
+                  }}
+                  onCancel={() => setEditSection(null)}
+                  onSave={() => {
+                    if (draftNote !== item.note) {
+                      setNote([item.id], draftNote);
+                    }
+                    setEditSection(null);
+                    toast("备注已保存");
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            {editSection === "note" ? (
+              <textarea
+                className="lib-detail__inline-textarea"
+                rows={3}
+                autoFocus
+                placeholder="输入备注…"
+                value={draftNote}
+                onChange={(e) => setDraftNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    if (draftNote !== item.note) {
+                      setNote([item.id], draftNote);
+                    }
+                    setEditSection(null);
+                    toast("备注已保存");
+                  }
+                }}
+              />
+            ) : (
+              <p className="lib-detail__note-preview">{item.note || "无备注"}</p>
+            )}
           </CardSlot>
 
           <CardSlot label="相似图" delay={225} ready skeletonHeight={128}>
@@ -2416,13 +3419,6 @@ export function DetailView({
           ) : (
             <div className="lib-detail__flip-placeholder" aria-hidden="true" />
           )}
-        </div>
-      )}
-
-      {editing && !ro && (
-        /* 编辑小窗固定层不向覆盖层冒泡：点小窗遮罩只关小窗、不关详情 */
-        <div className="lib-detail__edit-layer" onClick={(e) => e.stopPropagation()}>
-          <EditDialog item={item} onClose={() => setEditing(false)} />
         </div>
       )}
     </div>,

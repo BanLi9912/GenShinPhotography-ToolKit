@@ -95,9 +95,11 @@ function fieldLine(def: VisionFieldDef): string {
 export interface PromptOverrides {
   head?: string;
   tail?: string;
+  /** 本地角色小模型前置识别出的先验参考（高置信度候选角色/作品，可选注入） */
+  priorContext?: string;
 }
 
-/** 按启用字段拼装完整提示词（HEAD + 字段行 + TAIL）；头/尾可被图库级覆盖替换 */
+/** 按启用字段拼装完整提示词（HEAD + 字段行 + 可选先验上下文 + TAIL）；头/尾可被图库级覆盖替换 */
 export function buildPrompt(
   fields: VisionFieldDef[],
   overrides?: PromptOverrides,
@@ -110,6 +112,9 @@ export function buildPrompt(
     overrides?.tail != null && overrides.tail.trim() !== ""
       ? overrides.tail
       : TEMPLATE_TAIL;
+  const prior = overrides?.priorContext?.trim();
   const lines = fields.map(fieldLine);
-  return `${head}\n${lines.join("\n")}\n\n${tail}`;
+  return prior
+    ? `${head}\n${lines.join("\n")}\n\n${prior}\n\n${tail}`
+    : `${head}\n${lines.join("\n")}\n\n${tail}`;
 }

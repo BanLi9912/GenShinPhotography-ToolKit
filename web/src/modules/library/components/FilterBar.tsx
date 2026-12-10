@@ -6,8 +6,9 @@
  * 文件夹树 2026-10-17 迁出到左侧浮层（见 FolderDrawer：贴左缘静止片刻弹出），
  * 本浮层不再有「文件夹」一节。
  */
-import { useEffect, useRef, useState } from "react";
-import type { ColorFilter } from "../search/rank";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { highConfTermsOf, type AspectKind, type ColorFilter } from "../search/rank";
+import { readItemCharacters, readItemCopyrights } from "../tagger/client";
 import { useLibraryStore, type Tone, type Warmth } from "../store";
 import { TagCloud } from "./TagCloud";
 
@@ -21,6 +22,12 @@ const WARMTH_OPTIONS: Array<{ value: Warmth; label: string }> = [
   { value: "warm", label: "暖色" },
   { value: "cool", label: "冷色" },
   { value: "neutral", label: "中性" },
+];
+
+const ASPECT_OPTIONS: Array<{ value: AspectKind; label: string }> = [
+  { value: "landscape", label: "横图" },
+  { value: "portrait", label: "竖图" },
+  { value: "square", label: "方图" },
 ];
 
 /** 取色托盘：取色行（色板主色，粗略直配）/ 高光（hiColor）/ 阴影（loColor） */
@@ -79,15 +86,79 @@ function ColorAddInput({
 }
 
 export function FilterBar() {
+  const items = useLibraryStore((s) => s.items);
   const filterOpen = useLibraryStore((s) => s.filterOpen);
   const setFilterOpen = useLibraryStore((s) => s.setFilterOpen);
   const toneFilter = useLibraryStore((s) => s.toneFilter);
   const setToneFilter = useLibraryStore((s) => s.setToneFilter);
   const warmthFilter = useLibraryStore((s) => s.warmthFilter);
   const setWarmthFilter = useLibraryStore((s) => s.setWarmthFilter);
+  const aspectFilter = useLibraryStore((s) => s.aspectFilter);
+  const setAspectFilter = useLibraryStore((s) => s.setAspectFilter);
+  const shotFilter = useLibraryStore((s) => s.shotFilter);
+  const setShotFilter = useLibraryStore((s) => s.setShotFilter);
+  const angleFilter = useLibraryStore((s) => s.angleFilter);
+  const setAngleFilter = useLibraryStore((s) => s.setAngleFilter);
+  const compositionFilter = useLibraryStore((s) => s.compositionFilter);
+  const setCompositionFilter = useLibraryStore((s) => s.setCompositionFilter);
+  const characterFilter = useLibraryStore((s) => s.characterFilter);
+  const setCharacterFilter = useLibraryStore((s) => s.setCharacterFilter);
+  const copyrightFilter = useLibraryStore((s) => s.copyrightFilter);
+  const setCopyrightFilter = useLibraryStore((s) => s.setCopyrightFilter);
   const colorFilter = useLibraryStore((s) => s.colorFilter);
   const setColorFilter = useLibraryStore((s) => s.setColorFilter);
   const clearSearchAndFilters = useLibraryStore((s) => s.clearSearchAndFilters);
+  const [expandChars, setExpandChars] = useState(false);
+  const [expandCopies, setExpandCopies] = useState(false);
+
+  /** 动态汇总当前图库中实际识别出的角色与作品（按频次降序） */
+  const characterFacets = useMemo(() => {
+    const charMap = new Map<string, number>();
+    const copyMap = new Map<string, number>();
+    for (const item of items) {
+      const seenChar = new Set<string>();
+      for (const ch of readItemCharacters(item)) {
+        if (!ch.name || seenChar.has(ch.name)) continue;
+        seenChar.add(ch.name);
+        charMap.set(ch.name, (charMap.get(ch.name) ?? 0) + 1);
+      }
+      const seenCopy = new Set<string>();
+      for (const cp of readItemCopyrights(item)) {
+        if (!cp.name || cp.name === "原创" || seenCopy.has(cp.name)) continue;
+        seenCopy.add(cp.name);
+        copyMap.set(cp.name, (copyMap.get(cp.name) ?? 0) + 1);
+      }
+    }
+    return {
+      characters: [...charMap.entries()]
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh")),
+      copyrights: [...copyMap.entries()]
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh")),
+    };
+  }, [items]);
+
+  /** 动态汇总当前图库中实际出现过的景别/视角/构图词项（conf >= 0.3，按频次降序） */
+  const visualFacets = useMemo(() => {
+    const countOf = (key: "shot" | "angle" | "composition") => {
+      const map = new Map<string, number>();
+      for (const item of items) {
+        const seen = new Set(highConfTermsOf(item, key));
+        for (const term of seen) {
+          map.set(term, (map.get(term) ?? 0) + 1);
+        }
+      }
+      return [...map.entries()]
+        .map(([term, count]) => ({ term, count }))
+        .sort((a, b) => b.count - a.count || a.term.localeCompare(b.term, "zh"));
+    };
+    return {
+      shot: countOf("shot"),
+      angle: countOf("angle"),
+      composition: countOf("composition"),
+    };
+  }, [items]);
   /** 拖拽态：源托盘 + 拖动的色值（HTML5 DnD 用组件状态传递，不依赖 dataTransfer 读取） */
   const [drag, setDrag] = useState<{ from: ColorTrayKey; hex: string } | null>(
     null,
@@ -252,6 +323,181 @@ export function FilterBar() {
                 {opt.label}
               </button>
             ))}
+          </div>
+        </section>
+
+        {(characterFacets.characters.length > 0 || characterFacets.copyrights.length > 0) && (
+          <section className="lib-filter__section lib-filter__visual">
+            <header className="lib-filter__section-head">
+              <span className="lib-filter__section-title">角色与作品</span>
+            </header>
+            <div className="lib-filter__visual-rows">
+              {characterFacets.characters.length > 0 && (
+                <div className="lib-filter__visual-row">
+                  <span className="lib-filter__visual-label">角色</span>
+                  <div className="lib-filter__chips">
+                    {(expandChars
+                      ? characterFacets.characters
+                      : characterFacets.characters.slice(0, 12)
+                    ).map(({ name, count }) => (
+                      <button
+                        key={name}
+                        type="button"
+                        className={
+                          "lib-tagcloud__chip lib-filter__visual-chip" +
+                          (characterFilter.includes(name) ? " is-active" : "")
+                        }
+                        aria-pressed={characterFilter.includes(name)}
+                        onClick={() => setCharacterFilter(name)}
+                      >
+                        <span>{name}</span>
+                        <span className="lib-filter__chip-count">{count}</span>
+                      </button>
+                    ))}
+                    {characterFacets.characters.length > 12 && (
+                      <button
+                        type="button"
+                        className="lib-tagcloud__chip lib-filter__more-btn"
+                        onClick={() => setExpandChars((v) => !v)}
+                      >
+                        {expandChars
+                          ? "收起"
+                          : `展开全部 ${characterFacets.characters.length} 项`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {characterFacets.copyrights.length > 0 && (
+                <div className="lib-filter__visual-row">
+                  <span className="lib-filter__visual-label">作品</span>
+                  <div className="lib-filter__chips">
+                    {(expandCopies
+                      ? characterFacets.copyrights
+                      : characterFacets.copyrights.slice(0, 12)
+                    ).map(({ name, count }) => (
+                      <button
+                        key={name}
+                        type="button"
+                        className={
+                          "lib-tagcloud__chip lib-filter__visual-chip" +
+                          (copyrightFilter.includes(name) ? " is-active" : "")
+                        }
+                        aria-pressed={copyrightFilter.includes(name)}
+                        onClick={() => setCopyrightFilter(name)}
+                      >
+                        <span>{name}</span>
+                        <span className="lib-filter__chip-count">{count}</span>
+                      </button>
+                    ))}
+                    {characterFacets.copyrights.length > 12 && (
+                      <button
+                        type="button"
+                        className="lib-tagcloud__chip lib-filter__more-btn"
+                        onClick={() => setExpandCopies((v) => !v)}
+                      >
+                        {expandCopies
+                          ? "收起"
+                          : `展开全部 ${characterFacets.copyrights.length} 项`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        <section className="lib-filter__section lib-filter__visual">
+          <header className="lib-filter__section-head">
+            <span className="lib-filter__section-title">画幅与镜头</span>
+          </header>
+          <div className="lib-filter__visual-rows">
+            <div className="lib-filter__visual-row">
+              <span className="lib-filter__visual-label">画幅</span>
+              <div className="lib-filter__chips">
+                {ASPECT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={
+                      "lib-tagcloud__chip" +
+                      (aspectFilter.includes(opt.value) ? " is-active" : "")
+                    }
+                    aria-pressed={aspectFilter.includes(opt.value)}
+                    onClick={() => setAspectFilter(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {visualFacets.shot.length > 0 && (
+              <div className="lib-filter__visual-row">
+                <span className="lib-filter__visual-label">景别</span>
+                <div className="lib-filter__chips">
+                  {visualFacets.shot.map(({ term, count }) => (
+                    <button
+                      key={term}
+                      type="button"
+                      className={
+                        "lib-tagcloud__chip lib-filter__visual-chip" +
+                        (shotFilter.includes(term) ? " is-active" : "")
+                      }
+                      aria-pressed={shotFilter.includes(term)}
+                      onClick={() => setShotFilter(term)}
+                    >
+                      <span>{term}</span>
+                      <span className="lib-filter__chip-count">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {visualFacets.angle.length > 0 && (
+              <div className="lib-filter__visual-row">
+                <span className="lib-filter__visual-label">视角</span>
+                <div className="lib-filter__chips">
+                  {visualFacets.angle.map(({ term, count }) => (
+                    <button
+                      key={term}
+                      type="button"
+                      className={
+                        "lib-tagcloud__chip lib-filter__visual-chip" +
+                        (angleFilter.includes(term) ? " is-active" : "")
+                      }
+                      aria-pressed={angleFilter.includes(term)}
+                      onClick={() => setAngleFilter(term)}
+                    >
+                      <span>{term}</span>
+                      <span className="lib-filter__chip-count">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {visualFacets.composition.length > 0 && (
+              <div className="lib-filter__visual-row">
+                <span className="lib-filter__visual-label">构图</span>
+                <div className="lib-filter__chips">
+                  {visualFacets.composition.map(({ term, count }) => (
+                    <button
+                      key={term}
+                      type="button"
+                      className={
+                        "lib-tagcloud__chip lib-filter__visual-chip" +
+                        (compositionFilter.includes(term) ? " is-active" : "")
+                      }
+                      aria-pressed={compositionFilter.includes(term)}
+                      onClick={() => setCompositionFilter(term)}
+                    >
+                      <span>{term}</span>
+                      <span className="lib-filter__chip-count">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 

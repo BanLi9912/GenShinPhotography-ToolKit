@@ -19,8 +19,33 @@ import * as indexFile from "../../index/indexFile";
 import type { LibraryIndexItem } from "../../index/indexFile";
 import { useLibraryStore } from "../../store";
 import { loadVisionGlobal } from "../../vision/settings";
+import type { SemanticScorer } from "../rank";
 import { buildDoc, docHash } from "./doc";
 import { checkOllama, embedTexts } from "./ollama";
+
+/**
+ * 可插拔视觉图像向量源接口（架构留槽，范围外预留）：
+ * 下一轮接入 SigLIP 2 / CLIP 图像向量时经 registerVisualVectorSource 注册，
+ * 下游视觉逼近与多模态融合可直接读取，无需重构检索引擎。
+ */
+export interface VisualVectorSource {
+  /** 读取条目对应的 L2 归一化视觉图像向量；缺失返回 null */
+  getVisualVector(itemId: string): Float32Array | null;
+  /** 可选：读取查询文本对应的多模态视觉空间向量 */
+  getQueryVisualVector?(query: string): Float32Array | null;
+}
+
+let visualVectorSource: VisualVectorSource | null = null;
+
+/** 注册/清空外部视觉图像向量源（当前默认 null） */
+export function registerVisualVectorSource(src: VisualVectorSource | null): void {
+  visualVectorSource = src;
+}
+
+/** 获取当前已注册的视觉图像向量源 */
+export function getVisualVectorSource(): VisualVectorSource | null {
+  return visualVectorSource;
+}
 
 /** UI 指示灯订阅的最小快照（纯监听器，不引 React） */
 export interface VectorStatus {
@@ -68,6 +93,108 @@ let lastLibraryId = "";
 let version = 0;
 const listeners = new Set<() => void>();
 const queryCache = new Map<string, Float32Array>(); // query → 归一化向量（LRU）
+
+/* ---- 库级均值与双去偏投影缓存（纯内存惰性重算，不改 vectors.bin 磁盘格式） ---- */
+let meanVec: Float32Array | null = null;
+/** 文档温和去偏向量（α=0.5，文搜图用）：缓解 VLM 模板词引起的空间坍缩 */
+let shiftedVecs = new Map<string, Float32Array>();
+/** 文档全中心化向量（α=1.0，图逼近/图相似用）：消除库级公共偏置，拉开动态范围 */
+let centeredVecs = new Map<string, Float32Array>();
+let statsDirty = true;
+
+function markVectorStatsDirty(): void {
+  statsDirty = true;
+  meanVec = null;
+  shiftedVecs.clear();
+  centeredVecs.clear();
+}
+
+/** 向量减均值投影并 L2 归一化；近零向量回退原向量避免 NaN */
+function subtractAndNormalize(
+  vec: Float32Array,
+  mu: Float32Array,
+  alpha: number,
+): Float32Array {
+  const d = vec.length;
+  const out = new Float32Array(d);
+  let normSq = 0;
+  for (let i = 0; i < d; i += 1) {
+    const v = vec[i] - alpha * mu[i];
+    out[i] = v;
+    normSq += v * v;
+  }
+  if (normSq < 1e-12) {
+    out.set(vec);
+    return out;
+  }
+  const inv = 1 / Math.sqrt(normSq);
+  for (let i = 0; i < d; i += 1) out[i] *= inv;
+  return out;
+}
+
+/** 惰性重算当前库的 μ、α=0.5 温和去偏向量、α=1.0 全中心化向量 */
+function ensureVectorStats(): void {
+  if (!statsDirty) return;
+  statsDirty = false;
+  meanVec = null;
+  shiftedVecs = new Map();
+  centeredVecs = new Map();
+  if (vectors.size === 0) return;
+
+  let d = 0;
+  for (const entry of vectors.values()) {
+    if (entry.vec.length > 0) {
+      d = entry.vec.length;
+      break;
+    }
+  }
+  if (d === 0) return;
+
+  const sum = new Float64Array(d);
+  let count = 0;
+  for (const entry of vectors.values()) {
+    if (entry.vec.length !== d) continue;
+    for (let i = 0; i < d; i += 1) sum[i] += entry.vec[i];
+    count += 1;
+  }
+  if (count === 0) return;
+
+  const mu = new Float32Array(d);
+  const invCount = 1 / count;
+  for (let i = 0; i < d; i += 1) mu[i] = sum[i] * invCount;
+  meanVec = mu;
+
+  for (const [id, entry] of vectors) {
+    if (entry.vec.length !== d) continue;
+    shiftedVecs.set(id, subtractAndNormalize(entry.vec, mu, 0.5));
+    centeredVecs.set(id, subtractAndNormalize(entry.vec, mu, 1.0));
+  }
+}
+
+/** 读取当前库均值向量（无向量时 null） */
+export function getMeanVector(): Float32Array | null {
+  ensureVectorStats();
+  return meanVec;
+}
+
+/** 读取条目温和去偏向量（α=0.5，文搜图用） */
+export function getShiftedVector(itemId: string): Float32Array | null {
+  ensureVectorStats();
+  return shiftedVecs.get(itemId) ?? null;
+}
+
+/** 读取条目全中心化向量（α=1.0，图逼近/图相似用） */
+export function getCenteredVector(itemId: string): Float32Array | null {
+  ensureVectorStats();
+  return centeredVecs.get(itemId) ?? null;
+}
+
+/** 读取已缓存的查询向量（同步，不触发网络嵌入） */
+export function getQueryVector(query: string): Float32Array | null {
+  const q = query.trim();
+  if (!q) return null;
+  return queryCache.get(q) ?? null;
+}
 
 /** 状态快照（每次 bump 重建；useSyncExternalStore 需要稳定引用，否则无限重渲染） */
 let statusCache: VectorStatus = {
@@ -128,6 +255,7 @@ export async function refreshSettings(): Promise<void> {
     const g = await loadVisionGlobal();
     if (g.ollamaModel !== lastSettingsModel && lastSettingsModel !== "") {
       vectors = new Map();
+      markVectorStatsDirty();
       queryCache.clear();
       loadedModel = "";
       lastError = undefined;
@@ -173,7 +301,7 @@ export async function ensureQueryVector(query: string): Promise<boolean> {
   }
 }
 
-/** 单条目语义分（rank.ts 每 item 调一次）：query 向量或条目向量缺失 → null（不参与向量轨） */
+/** 单条目原始语义余弦分（rank.ts 绝对低分保底与小样本回退用） */
 export function semanticScore(query: string, item: LibraryIndexItem): number | null {
   const qv = queryCache.get(query);
   if (!qv) return null;
@@ -183,6 +311,19 @@ export function semanticScore(query: string, item: LibraryIndexItem): number | n
   const n = Math.min(qv.length, entry.vec.length);
   let dot = 0;
   for (let i = 0; i < n; i += 1) dot += qv[i] * entry.vec[i];
+  return dot;
+}
+
+/** 单条目温和去偏语义分（α=0.5 文档投影点积，rank.ts 查询自适应 Z-score 用） */
+export function semanticScoreShifted(query: string, item: LibraryIndexItem): number | null {
+  const qv = queryCache.get(query);
+  if (!qv) return null;
+  ensureVectorStats();
+  const sv = shiftedVecs.get(item.id);
+  if (!sv) return null;
+  const n = Math.min(qv.length, sv.length);
+  let dot = 0;
+  for (let i = 0; i < n; i += 1) dot += qv[i] * sv[i];
   return dot;
 }
 
@@ -301,6 +442,7 @@ async function readVectorsFile(): Promise<File | null> {
 async function loadFromDisk(model: string): Promise<void> {
   if (loadedModel === model) return;
   vectors = new Map();
+  markVectorStatsDirty();
   queryCache.clear();
   const file = await readVectorsFile();
   if (!file) {
@@ -313,6 +455,7 @@ async function loadFromDisk(model: string): Promise<void> {
   } else {
     vectors = new Map(parsed.entries.map((e) => [e.id, { hash: e.hash, vec: e.vec }]));
     dims = parsed.dim;
+    markVectorStatsDirty();
   }
   loadedModel = model;
   bump();
@@ -442,9 +585,14 @@ export function syncEmbeddings(items: LibraryIndexItem[]): Promise<void> {
       // 孤儿清理（R4 优先后者：内存有而 items/磁盘索引均无 → 删）
       const itemIds = new Set(items.map((i) => i.id));
       const diskIds = new Set(indexFile.listItems().map((i) => i.id));
+      let deletedAny = false;
       for (const id of [...vectors.keys()]) {
-        if (!itemIds.has(id) && !diskIds.has(id)) vectors.delete(id);
+        if (!itemIds.has(id) && !diskIds.has(id)) {
+          vectors.delete(id);
+          deletedAny = true;
+        }
       }
+      if (deletedAny) markVectorStatsDirty();
 
       // 待嵌队列
       const queue: Array<{ item: LibraryIndexItem }> = [];
@@ -476,6 +624,7 @@ export function syncEmbeddings(items: LibraryIndexItem[]): Promise<void> {
               dims = vecs[k].length;
             }
           });
+          markVectorStatsDirty();
           failStreak = 0;
         } catch (err) {
           failStreak += 1;
@@ -523,9 +672,12 @@ export function hasQueryVector(query: string): boolean {
 }
 
 /** 语义计分器（rank.ts 第三参）：query/条目向量任一缺失返回 null（该条不参与向量轨） */
-export const semanticScorer = {
+export const semanticScorer: SemanticScorer = {
   score(query: string, item: LibraryIndexItem): number | null {
     return semanticScore(query.trim(), item);
+  },
+  scoreShifted(query: string, item: LibraryIndexItem): number | null {
+    return semanticScoreShifted(query.trim(), item);
   },
 };
 
@@ -534,7 +686,7 @@ export const semanticScorer = {
  * （词典模式 / 离线 / 向量未就绪一律 undefined——保证词典模式行为与现状逐字节一致，
  * 且不因语义轨未就绪而误停 NL 轨）。
  */
-export function semanticFor(query: string): { score(query: string, item: LibraryIndexItem): number | null } | undefined {
+export function semanticFor(query: string): SemanticScorer | undefined {
   if (engine !== "vector" || !ollamaOk) return undefined;
   if (!queryCache.has(query.trim())) return undefined;
   return semanticScorer;
@@ -543,6 +695,7 @@ export function semanticFor(query: string): { score(query: string, item: Library
 /** 图库切换/卸载时由调用方调用：内存向量与查询缓存清空（数据随库，避免串库） */
 export function onLibraryChanged(): void {
   vectors = new Map();
+  markVectorStatsDirty();
   queryCache.clear();
   loadedModel = "";
   universeIds = [];

@@ -10,7 +10,13 @@ import { hexToRgb } from "../../../core/imaging/color";
 import type { RgbHex } from "../../../core/imaging/stats";
 import * as indexFile from "../index/indexFile";
 import type { LibraryIndexItem } from "../index/indexFile";
-import { searchItems, type SearchCriteria } from "../search/rank";
+import { passesFilters, searchItems, type SearchCriteria } from "../search/rank";
+import {
+  runVisualRefine,
+  suggestRefineKeywords,
+  type CameraFieldKey,
+  type RefineSuggestion,
+} from "../search/refine";
 import * as vectorStore from "../search/vector/store";
 import {
   imageQueryFloorOf,
@@ -31,9 +37,13 @@ import { FilterBar } from "./FilterBar";
 import { FolderDrawer } from "./FolderDrawer";
 import { LibraryQuickList } from "./LibraryQuickList";
 import { OverviewGrid } from "./OverviewGrid";
+import { RefineBar, type ActiveCameraFilter } from "./RefineBar";
+import { CharacterRescueModal } from "./CharacterRescueModal";
+import * as visualStore from "../search/visual/store";
 import { SearchBar } from "./SearchBar";
 import { SettingsPanel } from "./SettingsPanel";
 import { SharePackageDrop } from "./SharePackageDrop";
+import { attachSmoothWheelScroll } from "./smoothWheel";
 import { VisionWidget } from "./VisionWidget";
 import "./LibraryPage.css";
 
@@ -224,6 +234,7 @@ function LibraryPageBody() {
   const phase = useLibraryStore((s) => s.phase);
   const libraries = useLibraryStore((s) => s.libraries);
   const current = useLibraryStore((s) => s.current);
+  const diagNote = useLibraryStore((s) => s.diagNote);
   /** PR-007：跨库命中数（逐库带库名，与当前库命中并同一行显示） */
   const cross = useLibraryStore((s) => s.cross);
   const items = useLibraryStore((s) => s.items);
@@ -232,7 +243,6 @@ function LibraryPageBody() {
   const setSettingsOpen = useLibraryStore((s) => s.setSettingsOpen);
   const init = useLibraryStore((s) => s.init);
   const bindNewLibrary = useLibraryStore((s) => s.bindNewLibrary);
-  const authorizeCurrent = useLibraryStore((s) => s.authorizeCurrent);
   const switchTo = useLibraryStore((s) => s.switchTo);
   const unbind = useLibraryStore((s) => s.unbind);
   const rescan = useLibraryStore((s) => s.rescan);
@@ -254,14 +264,25 @@ function LibraryPageBody() {
   const tagMode = useLibraryStore((s) => s.tagMode);
   const toneFilter = useLibraryStore((s) => s.toneFilter);
   const warmthFilter = useLibraryStore((s) => s.warmthFilter);
+  const shotFilter = useLibraryStore((s) => s.shotFilter);
+  const angleFilter = useLibraryStore((s) => s.angleFilter);
+  const compositionFilter = useLibraryStore((s) => s.compositionFilter);
+  const aspectFilter = useLibraryStore((s) => s.aspectFilter);
+  const characterFilter = useLibraryStore((s) => s.characterFilter);
+  const copyrightFilter = useLibraryStore((s) => s.copyrightFilter);
   const colorFilter = useLibraryStore((s) => s.colorFilter);
+  const refinePositiveIds = useLibraryStore((s) => s.refinePositiveIds);
+  const refineNegativeIds = useLibraryStore((s) => s.refineNegativeIds);
   const folderScope = useLibraryStore((s) => s.folderScope);
   const starredOnly = useLibraryStore((s) => s.starredOnly);
   const filterOpen = useLibraryStore((s) => s.filterOpen);
   const searchFocused = useLibraryStore((s) => s.searchFocused);
+  const setSearchQuery = useLibraryStore((s) => s.setSearchQuery);
+  const setShotFilter = useLibraryStore((s) => s.setShotFilter);
+  const setAngleFilter = useLibraryStore((s) => s.setAngleFilter);
+  const setCompositionFilter = useLibraryStore((s) => s.setCompositionFilter);
   const setVisibleIds = useLibraryStore((s) => s.setVisibleIds);
   const saveBrowsePos = useLibraryStore((s) => s.saveBrowsePos);
-  const browsePos = useLibraryStore((s) => s.browsePos);
   const savePreDetailPos = useLibraryStore((s) => s.savePreDetailPos);
   const preDetailPos = useLibraryStore((s) => s.preDetailPos);
   const setColorFilter = useLibraryStore((s) => s.setColorFilter);
@@ -316,6 +337,12 @@ function LibraryPageBody() {
       tagMode,
       toneFilter,
       warmthFilter,
+      shotFilter,
+      angleFilter,
+      compositionFilter,
+      aspectFilter,
+      characterFilter,
+      copyrightFilter,
       colorFilter,
       folderScope,
       starredOnly,
@@ -327,6 +354,12 @@ function LibraryPageBody() {
       tagMode,
       toneFilter,
       warmthFilter,
+      shotFilter,
+      angleFilter,
+      compositionFilter,
+      aspectFilter,
+      characterFilter,
+      copyrightFilter,
       colorFilter,
       folderScope,
       starredOnly,
@@ -339,6 +372,10 @@ function LibraryPageBody() {
     vectorStore.subscribeVectorStatus,
     vectorStore.getVectorStatus,
   );
+  const visualStatus = useSyncExternalStore(
+    visualStore.subscribeVisualStatus,
+    visualStore.getVisualStatus,
+  );
   // version 变化（自检/嵌入/索引完成）也要重算：向量就绪后搜索结果须刷新
   const semantic = vectorStore.semanticFor(searchQuery);
   void vectorStatus.version; // 受控状态戳：嵌入完成 bump 后本组件重渲染 → semanticFor 重新求值
@@ -347,6 +384,74 @@ function LibraryPageBody() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- semantic 对象模块级稳定，仅其就绪性影响结果
     [items, criteria, semantic, vectorStatus.version],
   );
+  const hasQuery = searchQuery.trim() !== "";
+  /** 仅过筛选器（不含文本门槛）的幸存集：供多轮视觉逼近在筛选域内沿正样本漂移 */
+  const filteredSurvivors = useMemo(
+    () =>
+      hasQuery
+        ? items.filter((item) => passesFilters(item, criteria))
+        : searched.items,
+    [hasQuery, items, criteria, searched.items],
+  );
+  const itemById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items],
+  );
+  const refinePositives = useMemo(
+    () =>
+      refinePositiveIds
+        .map((id) => itemById.get(id))
+        .filter((item): item is LibraryIndexItem => item != null),
+    [refinePositiveIds, itemById],
+  );
+  const refineNegatives = useMemo(
+    () =>
+      refineNegativeIds
+        .map((id) => itemById.get(id))
+        .filter((item): item is LibraryIndexItem => item != null),
+    [refineNegativeIds, itemById],
+  );
+  const refineActive = refinePositives.length > 0 || refineNegatives.length > 0;
+  /** 多轮视觉逼近结果（中心化向量 Rocchio 漂移 + 无向量 10 路多信号无缝兜底） */
+  const refined = useMemo(() => {
+    if (imageQuery != null || !refineActive) return null;
+    const visSrc = vectorStore.getVisualVectorSource();
+    const hasTextVec = vectorStatus.engine === "vector";
+    const vectorCtx =
+      hasTextVec || visSrc != null
+        ? {
+            getCenteredVector: hasTextVec
+              ? vectorStore.getCenteredVector
+              : () => null,
+            getMeanVector: hasTextVec ? vectorStore.getMeanVector : () => null,
+            getQueryVector: hasTextVec ? vectorStore.getQueryVector : () => null,
+            visualVectorSource: visSrc,
+          }
+        : null;
+    return runVisualRefine({
+      candidates: filteredSurvivors,
+      positives: refinePositives,
+      negatives: refineNegatives,
+      query: searchQuery,
+      temperature,
+      baseSearch: hasQuery ? searched : null,
+      vectors: vectorCtx,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- vectorStatus/visualStatus.version 驱动向量载入/重算后刷新逼近结果
+  }, [
+    imageQuery,
+    refineActive,
+    vectorStatus.engine,
+    vectorStatus.version,
+    visualStatus.version,
+    filteredSurvivors,
+    refinePositives,
+    refineNegatives,
+    searchQuery,
+    temperature,
+    hasQuery,
+    searched,
+  ]);
   /**
    * 以图搜图（2026-09-24，同口径 2026-09-26 修订）：伪目标（色彩/轮廓/影调三路）
    * 在**筛选器幸存集**上跑相似排序；与文本轨互斥（imageQuery 存在时本轨接管网格）。
@@ -446,7 +551,6 @@ function LibraryPageBody() {
     page.scrollTo({ top: Math.max(0, top - CROSS_JUMP_MARGIN) });
   };
 
-  const hasQuery = searchQuery.trim() !== "";
   /** 取色筛选激活 = 三托盘至少一色（模式可预设，空托盘不算激活） */
   const colorFilterActive =
     (colorFilter?.row.colors.length ?? 0) +
@@ -456,9 +560,16 @@ function LibraryPageBody() {
   const searchActive =
     hasQuery ||
     imageQuery != null ||
+    refineActive ||
     activeTags.length > 0 ||
     toneFilter.length > 0 ||
     warmthFilter.length > 0 ||
+    shotFilter.length > 0 ||
+    angleFilter.length > 0 ||
+    compositionFilter.length > 0 ||
+    aspectFilter.length > 0 ||
+    characterFilter.length > 0 ||
+    copyrightFilter.length > 0 ||
     colorFilterActive ||
     folderScope != null ||
     starredOnly;
@@ -466,11 +577,73 @@ function LibraryPageBody() {
     () =>
       imageSearched
         ? imageSearched.items.slice(0, visibleCount)
-        : hasQuery
-          ? searched.items
-          : sortItems(searched.items, sortKey, sortDir),
-    [imageSearched, visibleCount, hasQuery, searched.items, sortKey, sortDir],
+        : refined
+          ? refined.items
+          : hasQuery
+            ? searched.items
+            : sortItems(searched.items, sortKey, sortDir),
+    [imageSearched, visibleCount, refined, hasQuery, searched.items, sortKey, sortDir],
   );
+  /** 搜索链差异化联想关键词（常态浏览不计算，视觉逼近/检索态实时演化） */
+  const refineSuggestions = useMemo(() => {
+    if (imageQuery != null || (!searchActive && !refineActive)) return [];
+    return suggestRefineKeywords({
+      allItems: items,
+      resultItems: refined ? refined.items : gridItems,
+      positives: refinePositives,
+      negatives: refineNegatives,
+      searchQuery,
+      activeTags,
+      shotFilter,
+      angleFilter,
+      compositionFilter,
+    });
+  }, [
+    imageQuery,
+    searchActive,
+    refineActive,
+    items,
+    refined,
+    gridItems,
+    refinePositives,
+    refineNegatives,
+    searchQuery,
+    activeTags,
+    shotFilter,
+    angleFilter,
+    compositionFilter,
+  ]);
+  /** 当前已激活的景别/视角/构图筛选，供 RefineBar 实心留驻显示并支持再点取消 */
+  const activeCameraFilters = useMemo<ActiveCameraFilter[]>(
+    () => [
+      ...shotFilter.map((text): ActiveCameraFilter => ({ fieldKey: "shot", text })),
+      ...angleFilter.map((text): ActiveCameraFilter => ({ fieldKey: "angle", text })),
+      ...compositionFilter.map(
+        (text): ActiveCameraFilter => ({ fieldKey: "composition", text }),
+      ),
+    ],
+    [shotFilter, angleFilter, compositionFilter],
+  );
+  const handleToggleCameraFilter = (fieldKey: CameraFieldKey, text: string) => {
+    if (fieldKey === "shot") setShotFilter(text);
+    else if (fieldKey === "angle") setAngleFilter(text);
+    else if (fieldKey === "composition") setCompositionFilter(text);
+  };
+  /** 点击联想关键词锚定：镜头枚举词直接挂对应视觉筛选，其他词追加进搜索词并去重 */
+  const handlePickSuggestion = (s: RefineSuggestion) => {
+    if (s.category === "camera" && s.fieldKey) {
+      handleToggleCameraFilter(s.fieldKey, s.text);
+      return;
+    }
+    const existing = searchQuery.trim();
+    if (!existing) {
+      setSearchQuery(s.text);
+      return;
+    }
+    const tokens = existing.split(/\s+/).filter(Boolean);
+    if (tokens.some((t) => t.toLowerCase() === s.text.toLowerCase())) return;
+    setSearchQuery(`${existing} ${s.text}`);
+  };
   /**
    * 图片轨显示张数（命中数行用）：**阈值内全量**，与「加载更多」按钮的"还有 N 张"
    * 同源（`全量 = 已展示 + 还有`），两处永远对得上。文本轨/无查询时即展示集本身。
@@ -565,7 +738,22 @@ function LibraryPageBody() {
   useEffect(() => {
     void init();
     void vectorStore.refreshSettings();
+    // 兜底可见化：图库里任何静默抛错/未处理的 Promise 拒绝都写到错误卡片上，
+    // 不再出现「点了完全没反应却不知道发生了什么」（2026-11-24 用户实测）。
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const msg = e.reason instanceof Error ? e.reason.message : String(e.reason);
+      console.error("[library] 未捕获的 Promise 拒绝", e.reason);
+      useLibraryStore.setState({ diagNote: `未捕获异常：${msg}` });
+    };
+    const onError = (e: ErrorEvent) => {
+      console.error("[library] 运行时异常", e.error ?? e.message);
+      useLibraryStore.setState({ diagNote: `运行时异常：${e.message}` });
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("error", onError);
     return () => {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("error", onError);
       void indexFile.flush();
       void vectorStore.flushVectors();
     };
@@ -611,7 +799,7 @@ function LibraryPageBody() {
       return p.scrollTop > 0 && p.sig === sig ? p : null;
     };
     const pre = usable(preDetailPos);
-    const saved = pre ?? usable(browsePos);
+    const saved = pre ?? usable(useLibraryStore.getState().browsePos);
     if (!saved) {
       // 真正无从定位（无锚点且无可信像素）：不还原，也不拦展示集 effect 写入
       restoreDoneRef.current = true;
@@ -744,7 +932,7 @@ function LibraryPageBody() {
       finish("超帧·像素落定");
     };
     apply();
-  }, [phase, browsePos, preDetailPos, gridItems.length, savePreDetailPos]);
+  }, [phase, preDetailPos, gridItems.length, savePreDetailPos]);
 
   // M3.4.5 向量引擎生命周期：
   // - 切到向量模式（含首启即向量）→ 立即 sync 一轮（R4.2 触发点 1）；
@@ -848,17 +1036,54 @@ function LibraryPageBody() {
   useEffect(() => {
     const el = pageRef.current;
     if (!el || phase !== "ready") return;
+    let lastReactTop = el.scrollTop;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const syncReactTop = (top: number) => {
+      lastReactTop = top;
+      setScrollTop(top);
+    };
     const onScroll = () => {
+      const top = el.scrollTop;
       const st = useLibraryStore.getState();
-      setScrollTop(el.scrollTop);
+      // 虚拟网格预留 ±1200px，滑行期间按 120px 步进同步 React 态（跨过 100px 工具栏收起阈值或回顶立刻同步），
+      // 避免 60/120fps 逐帧全页重渲染；停稳后再对齐精确位置
+      const crossedToolbar = (lastReactTop < 100) !== (top < 100);
+      if (
+        crossedToolbar ||
+        (top <= 0 && lastReactTop !== 0) ||
+        Math.abs(top - lastReactTop) >= 120
+      ) {
+        syncReactTop(top);
+      }
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        if (Math.abs(el.scrollTop - lastReactTop) > 0.5) {
+          syncReactTop(el.scrollTop);
+        }
+      }, 100);
       st.saveBrowsePos({
-        scrollTop: el.scrollTop,
+        scrollTop: top,
         sig: viewSignature(st.visibleIds, st.visibleIds.length),
         ...captureAnchor(el),
       });
     };
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
+    const detachSmooth = attachSmoothWheelScroll(el, {
+      axis: "y",
+      multiplier: 1.15,
+      speed: 14,
+      onSettle: () => {
+        if (Math.abs(el.scrollTop - lastReactTop) > 0.5) {
+          syncReactTop(el.scrollTop);
+        }
+      },
+    });
+    return () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      detachSmooth();
+      el.removeEventListener("scroll", onScroll);
+    };
   }, [phase]);
 
   useEffect(() => {
@@ -882,7 +1107,7 @@ function LibraryPageBody() {
     return () => window.removeEventListener("resize", measure);
   }, [phase]);
 
-  // Esc 层级：编辑小窗 > 选择集 > 多选模式 > 详情（编辑小窗自理并 stopPropagation；
+  // Esc 层级：原位编辑板块 > 选择集 > 多选模式 > 详情（原位编辑态由 DetailView 自理并 stopPropagation；
   // 详情分支 setDetail(null) 后走离场动画：200ms 播完由挂载 effect 卸载）
   //
   // 2026-09-17 修复「跨图库只读详情页按 Esc 无反应」：只读查看态存在 LibraryPage 的组件态
@@ -893,7 +1118,7 @@ function LibraryPageBody() {
     if (phase !== "ready") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector(".lib-edit")) return;
+      if (document.querySelector(".lib-detail__card.is-editing")) return;
       const st = useLibraryStore.getState();
       if (st.selectedIds.size > 0) st.clearSelection();
       else if (st.selectMode) st.setSelectMode(false);
@@ -985,17 +1210,13 @@ function LibraryPageBody() {
             <button
               type="button"
               className="lib-empty__btn lib-empty__btn--primary"
-              onClick={() => void authorizeCurrent()}
+              onClick={() => current && void bindNewLibrary(current.libraryId)}
             >
-              重新授权
+              重新授权并选择原目录
             </button>
-            <button
-              type="button"
-              className="lib-empty__btn"
-              onClick={() => void bindNewLibrary()}
-            >
-              重新定位目录
-            </button>
+            {diagNote && (
+              <p className="lib-empty__aside lib-empty__diag">诊断：{diagNote}</p>
+            )}
             <LibraryQuickList />
           </div>
         </div>
@@ -1017,7 +1238,7 @@ function LibraryPageBody() {
             <button
               type="button"
               className="lib-empty__btn lib-empty__btn--primary"
-              onClick={() => void bindNewLibrary()}
+              onClick={() => current && void bindNewLibrary(current.libraryId)}
             >
               重新定位目录
             </button>
@@ -1066,6 +1287,9 @@ function LibraryPageBody() {
               绑定本地文件夹
             </button>
             <p className="lib-empty__aside">也可拖入 .zip 或 .eaglepack 导入</p>
+            {diagNote && (
+              <p className="lib-empty__aside lib-empty__diag">诊断：{diagNote}</p>
+            )}
             <LibraryQuickList
               onRemove={(lib) => {
                 void confirmDialog({
@@ -1085,7 +1309,9 @@ function LibraryPageBody() {
     );
   }
 
-  if (phase === "binding" || phase === "scanning") {
+  // idle = 启动链刚起步（init 还没落 phase）。把它并进来，避免启动异常时
+  // 页面落到 ready 空壳（0 张、无库名、无提示）；这里是「正在准备图库…」过渡卡片。
+  if (phase === "idle" || phase === "binding" || phase === "scanning") {
     const progressPct =
       scan.total > 0
         ? Math.min(100, Math.round((scan.done / scan.total) * 100))
@@ -1095,7 +1321,7 @@ function LibraryPageBody() {
         <div className="lib-empty">
           <div className="lib-empty__card">
             <h2 className="lib-empty__title">
-              {phase === "binding"
+              {phase === "binding" || phase === "idle"
                 ? "正在准备图库…"
                 : `正在扫描「${current?.name ?? ""}」`}
             </h2>
@@ -1258,40 +1484,30 @@ function LibraryPageBody() {
       <FolderDrawer />
       <SettingsPanel toolbarRef={toolbarRef} />
       <VisionWidget />
+      <CharacterRescueModal />
       <CrossHint />
-      {searchActive && (hasQuery || imageQuery) && (
-        /* 命中数行（用户 2026-09-15 口径）：当前库命中 + 各跨库命中**同一行**、逐库带库名，
-           不再另起"其它图库还有 N 张"的指引行；跨库关闭时只剩当前库一段。
-           跨库段是**跳转按钮**（跳到该库结果块）；0 命中的库没有可跳目标，仍是纯文本。
-           2026-09-26 用户口径两处修订：① 图片轨命中段不再显示"以图搜图"字样，只报张数
-           （当前库名同理不显示）；② 该行只在**检索轨**（文本 query / 图片 query）激活时出现
-           ——只勾筛选器时不再多这一行（旧行为是 searchActive 即显示）。
-           图片轨命中数取**阈值内全量**（`imageHitItems`）而非已展示切片（`gridItems`）——
-           否则"24 张命中"与下方按钮"还有 12 张"两处对不上（用户 2026-09-26 指出）。 */
-        <div className="lib-search__summary">
-          <span className="lib-search__hit lib-search__hit--current">
-            {hasQuery && !imageQuery ? `${current?.name ?? "当前图库"} ` : ""}
-            {imageShownCount} 张命中
-          </span>
-          {cross.groups.map((g) =>
-            g.totalHits > 0 ? (
-              <button
-                key={g.libraryId}
-                type="button"
-                className="lib-search__hit lib-search__hit--link"
-                title={`跳到「${g.name}」的结果`}
-                onClick={() => scrollToCrossGroup(g.libraryId)}
-              >
-                {g.name} {g.totalHits} 张命中
-              </button>
-            ) : (
-              <span key={g.libraryId} className="lib-search__hit">
-                {g.name} {g.totalHits} 张命中
-              </span>
-            ),
-          )}
-        </div>
-      )}
+      {/* 命中数行与视觉逼近/联想关键词合并到同一悬浮玻璃栏（RefineBar），
+          常态浏览完全隐藏；仅以图搜图或低命中无联想词时自动收缩为紧凑单行读数条 */}
+      <RefineBar
+        summary={
+          searchActive && (hasQuery || imageQuery != null || refineActive)
+            ? {
+                showLibraryName: (hasQuery || refineActive) && !imageQuery,
+                libraryName: current?.name ?? "当前图库",
+                currentCount: imageShownCount,
+                crossGroups: cross.groups,
+                onJumpCross: scrollToCrossGroup,
+              }
+            : null
+        }
+        positives={imageQuery == null ? refinePositives : []}
+        negatives={imageQuery == null ? refineNegatives : []}
+        suggestions={imageQuery == null ? refineSuggestions : []}
+        activeCameraFilters={imageQuery == null ? activeCameraFilters : []}
+        searchActive={searchActive}
+        onPickSuggestion={handlePickSuggestion}
+        onToggleCameraFilter={handleToggleCameraFilter}
+      />
       {searchActive && gridItems.length === 0 ? (
         <div className="lib-search__empty">
           {imageQuery ? IMAGE_QUERY_EMPTY_HINT : "没有匹配的图片"}
@@ -1303,7 +1519,15 @@ function LibraryPageBody() {
         scrollTop={scrollTop}
         viewportHeight={viewportHeight}
         hidden={scrollBusy}
-        hits={imageSearched ? imageSearched.hits : hasQuery ? searched.hits : undefined}
+        hits={
+          imageSearched
+            ? imageSearched.hits
+            : refined
+              ? refined.hits
+              : hasQuery
+                ? searched.hits
+                : undefined
+        }
         colorFilter={colorFilter}
         temperature={temperature}
         onSwatchPick={handleSwatchPick}
@@ -1541,6 +1765,10 @@ if (import.meta.env.DEV) {
       tagMode: extra?.tagMode ?? "and",
       toneFilter: extra?.toneFilter ?? [],
       warmthFilter: extra?.warmthFilter ?? [],
+      shotFilter: extra?.shotFilter ?? [],
+      angleFilter: extra?.angleFilter ?? [],
+      compositionFilter: extra?.compositionFilter ?? [],
+      aspectFilter: extra?.aspectFilter ?? [],
       colorFilter: extra?.colorFilter ?? null,
       folderScope: extra?.folderScope ?? null,
       starredOnly: extra?.starredOnly ?? false,
@@ -1682,6 +1910,10 @@ if (import.meta.env.DEV) {
       tagMode: extra?.tagMode ?? "and",
       toneFilter: extra?.toneFilter ?? [],
       warmthFilter: extra?.warmthFilter ?? [],
+      shotFilter: extra?.shotFilter ?? [],
+      angleFilter: extra?.angleFilter ?? [],
+      compositionFilter: extra?.compositionFilter ?? [],
+      aspectFilter: extra?.aspectFilter ?? [],
       colorFilter: extra?.colorFilter ?? null,
       folderScope: extra?.folderScope ?? null,
       starredOnly: extra?.starredOnly ?? false,

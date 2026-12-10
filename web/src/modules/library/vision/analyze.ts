@@ -14,6 +14,13 @@ import { parseVisionResponse } from "./parse";
 import { getProvider, setProviderRegion } from "./providers";
 import type { VisionUsage } from "./providers";
 import { loadVisionGlobal } from "./settings";
+import {
+  buildTaggerItemPatch,
+  buildVlmPriorContext,
+  fetchLocalModelStatus,
+  inferAnimeTagger,
+} from "../tagger/client";
+import type { ResolvedTaggerOutput } from "../tagger/types";
 
 export const VISION_VERSION = 1;
 
@@ -25,14 +32,18 @@ export interface VisionRunResult {
   error?: string;
 }
 
-/** tags 合并（钉死）：保留全部 manual；丢弃旧 auto；追加新 auto（跳过与 manual 文本重复的） */
-function mergeTags(oldTags: LibraryTag[], newTags: string[]): LibraryTag[] {
-  const manual = oldTags.filter((t) => t.source === "manual");
-  const manualTexts = new Set(manual.map((t) => t.text));
+/**
+ * tags 合并（双写隔离口径）：
+ * 保留全部 manual 与 tagger（本地角色小模型）；仅丢弃旧 auto（VLM）；
+ * 追加新 auto（跳过与 manual/tagger 文本重复的），彻底互不覆盖。
+ */
+export function mergeTags(oldTags: LibraryTag[], newTags: string[]): LibraryTag[] {
+  const preserved = oldTags.filter((t) => t.source === "manual" || t.source === "tagger");
+  const preservedTexts = new Set(preserved.map((t) => t.text));
   const auto: LibraryTag[] = newTags
-    .filter((text) => !manualTexts.has(text))
+    .filter((text) => !preservedTexts.has(text))
     .map((text) => ({ text, source: "auto" as const }));
-  return [...manual, ...auto];
+  return [...preserved, ...auto];
 }
 
 export async function analyzeOne(
@@ -85,11 +96,32 @@ export async function analyzeOne(
       opts?.forceOriginal ? "original" : settings.compression,
     );
 
-    // 5. 字段表 + 提示词
+    // 4b. 可选本地角色小模型前置推理（新图 VLM 先验上下文注入）：
+    //     仅在非 fake、开关开启且本地模型已安装时触发；单次 5s 超时，任何异常静默降级，绝不阻断 VLM 主链路。
+    let taggerOutput: ResolvedTaggerOutput | null = null;
+    let priorContext: string | undefined;
+    if (!provider.fakeResponse && global.tagger.enabled && global.tagger.injectVlmPrior) {
+      try {
+        const status = await fetchLocalModelStatus(opts?.signal);
+        if (status?.animeTagger.installed) {
+          taggerOutput = await inferAnimeTagger(file, global.tagger, {
+            inputSize: status.animeTagger.inputSize,
+            timeoutMs: 5000,
+            signal: opts?.signal,
+          });
+          priorContext = buildVlmPriorContext(taggerOutput);
+        }
+      } catch {
+        /* 本地推理失败/超时静默降级，不中断云端识图 */
+      }
+    }
+
+    // 5. 字段表 + 提示词（携带可选先验上下文）
     const fields = resolveEnabledFields(settings.fieldConfig);
     const prompt = buildPrompt(fields, {
       head: settings.promptHead,
       tail: settings.promptTail,
+      priorContext,
     });
 
     // 6. 请求：fake 直接取 fakeResponse；真实走 fetch（60s 超时，signal 经 VisionRequest 传入）
@@ -131,15 +163,21 @@ export async function analyzeOne(
       }
     }
 
-    // 7. 解析 → 写回（浅合并字段；manual tag 保留、旧 auto 替换为新 auto）
+    // 7. 解析 → 写回（先落本地角色识别结果再合并 VLM 结果，保证 manual + tagger + auto 三源隔离不互覆盖）
     const parsed = parseVisionResponse(text, fields);
+    const taggerPatch = taggerOutput ? buildTaggerItemPatch(item, taggerOutput) : null;
+    const baseFields = taggerPatch?.fields ?? item.fields;
+    const baseTags = taggerPatch?.tags ?? item.tags;
     updateItem(itemId, {
       description: parsed.description,
-      fields: { ...item.fields, ...parsed.fields },
+      fields: { ...baseFields, ...parsed.fields },
       extra: { ...item.extra, ...parsed.custom },
-      tags: mergeTags(item.tags, parsed.tags),
+      tags: mergeTags(baseTags, parsed.tags),
       visionAt: Date.now(),
       visionVersion: VISION_VERSION,
+      ...(taggerPatch
+        ? { taggerAt: taggerPatch.taggerAt, taggerVersion: taggerPatch.taggerVersion }
+        : {}),
     });
     return {
       ok: true,

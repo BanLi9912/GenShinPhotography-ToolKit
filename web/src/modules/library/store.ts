@@ -46,7 +46,18 @@ import { writeRotatedFile } from "./rotate";
 import type { AnalysisPatch } from "./pipeline/basicAnalysis";
 import type { LibraryIndexItem, LibraryTag } from "./index/indexFile";
 import type { LibraryRegistryEntry, LibrarySummary } from "./index/binding";
-import type { ColorFilter, SearchHit } from "./search/rank";
+import type { AspectKind, ColorFilter, SearchHit } from "./search/rank";
+import * as vectorStore from "./search/vector/store";
+import * as visualStore from "./search/visual/store";
+import { ensureAliasDictLoaded } from "./tagger/aliasDict";
+import { buildManualCharacterPatch } from "./tagger/client";
+import type { CharacterTagEntry, CopyrightTagEntry } from "./tagger/types";
+import {
+  abortTaggerQueue as abortTaggerRun,
+  initialTaggerProgress,
+  runTaggerQueue,
+  type TaggerQueueProgress,
+} from "./tagger/queue";
 import {
   abortVisionRun,
   dequeueVisionItem,
@@ -65,6 +76,7 @@ import { loadVisionGlobal } from "./vision/settings";
 
 export type Warmth = "warm" | "cool" | "neutral";
 export type Tone = "low" | "mid" | "high";
+export type { AspectKind };
 
 /** 批量识图确认请求（BatchPanel 快照后转交识图面板；确认/取消后置 null） */
 export interface VisionBatchRequest {
@@ -314,7 +326,15 @@ const CLEARED_SEARCH = {
   tagMode: "and" as const,
   toneFilter: [] as Tone[],
   warmthFilter: [] as Warmth[],
+  shotFilter: [] as string[],
+  angleFilter: [] as string[],
+  compositionFilter: [] as string[],
+  aspectFilter: [] as AspectKind[],
+  characterFilter: [] as string[],
+  copyrightFilter: [] as string[],
   colorFilter: null as ColorFilter | null,
+  refinePositiveIds: [] as string[],
+  refineNegativeIds: [] as string[],
   starredOnly: false,
   folderScope: null as string | null,
   filterOpen: false,
@@ -451,7 +471,16 @@ interface LibraryState {
   tagMode: "and" | "or";
   toneFilter: Tone[];
   warmthFilter: Warmth[];
+  shotFilter: string[];
+  angleFilter: string[];
+  compositionFilter: string[];
+  aspectFilter: AspectKind[];
+  characterFilter: string[];
+  copyrightFilter: string[];
   colorFilter: ColorFilter | null;
+  /** 多轮视觉逼近（👍 正样本 / 👎 负样本，保序去重；不与文字搜索互斥，粘贴外部图或换库时清空） */
+  refinePositiveIds: string[];
+  refineNegativeIds: string[];
   /** 仅标星筛选（搜索行星标按钮；清空全部/切库时复位） */
   starredOnly: boolean;
   folderScope: string | null;
@@ -460,6 +489,8 @@ interface LibraryState {
    * 用于「拆分为独立图库…」的防重复（写入期间按钮保持禁用）。
    */
   splittingTarget: string | null;
+  /** 最近一次图库打开/授权失败的一句话诊断（直接显示在错误卡片上，不再「点了没反应」） */
+  diagNote: string;
   /** 分享包导出/导入进行中（同一时刻只允许一个；拖入区与导出按钮据此禁用） */
   sharing: "export" | "import" | null;
   /** 跨图库搜索开关（PR-007：用户偏好，持久化于 localStorage，不在 CLEARED_SEARCH 内） */
@@ -488,10 +519,17 @@ interface LibraryState {
   visionWidgetOpen: boolean;
   /** 批量识图确认请求（BatchPanel 快照；确认/取消后置 null） */
   visionBatchRequest: VisionBatchRequest | null;
+  /** 本地二次元角色小模型队列进度（零云端费用） */
+  tagger: TaggerQueueProgress;
+  /** 「标 1~2 张一键捞同角色批量打标」兜底工作台状态（null = 关闭） */
+  characterRescue: {
+    seedIds: string[];
+    initialName?: string;
+    initialCopyright?: string;
+  } | null;
   init: () => Promise<void>;
   /** 从用户手势打开目录选择器，绑定并等待扫描。取消、失败或切库返回 null。 */
-  bindNewLibrary: () => Promise<LibraryScanResult | null>;
-  authorizeCurrent: () => Promise<void>;
+  bindNewLibrary: (reconnectId?: string) => Promise<LibraryScanResult | null>;
   switchTo: (libraryId: string) => Promise<void>;
   unbind: (libraryId: string) => Promise<void>;
   /** 增量扫描。可指定预期的当前图库，目标不符、正在扫描或扫描失败时返回 null。 */
@@ -534,7 +572,18 @@ interface LibraryState {
   setTagMode: (mode: "and" | "or") => void;
   setToneFilter: (value: Tone) => void;
   setWarmthFilter: (value: Warmth) => void;
+  setShotFilter: (value: string) => void;
+  setAngleFilter: (value: string) => void;
+  setCompositionFilter: (value: string) => void;
+  setAspectFilter: (value: AspectKind) => void;
+  setCharacterFilter: (value: string) => void;
+  setCopyrightFilter: (value: string) => void;
   setColorFilter: (filter: ColorFilter | null) => void;
+  toggleRefinePositive: (id: string) => void;
+  toggleRefineNegative: (id: string) => void;
+  removeRefineId: (id: string) => void;
+  clearRefineNegatives: () => void;
+  clearRefine: () => void;
   setStarredOnly: (on: boolean) => void;
   setFolderScope: (scope: string | null) => void;
   setCrossLibrary: (on: boolean) => void;
@@ -575,6 +624,27 @@ interface LibraryState {
   runVisionBatch: (mode: "pending" | "all") => Promise<void>;
   /** 识图小窗展开/收起 */
   setVisionWidgetOpen: (open: boolean) => void;
+  /** 启动本地二次元角色识别队列（不传 itemIds = 全库待补标条目；传 itemIds = 指定批量/单图） */
+  startTaggerQueue: (itemIds?: string[]) => Promise<void>;
+  /** 中止本地角色识别队列 */
+  abortTaggerQueue: () => void;
+  /** 增量同步当前图库的 SigLIP 2 视觉图像向量 */
+  syncVisualVectors: (itemIds?: string[]) => Promise<void>;
+  /** 中止视觉向量同步 */
+  abortVisualVectors: () => void;
+  /** 打开「标 1~2 张一键捞同角色并批量打标」兜底工作台 */
+  openCharacterRescue: (
+    seedIds: string[],
+    opts?: { initialName?: string; initialCopyright?: string },
+  ) => void;
+  /** 关闭兜底工作台 */
+  closeCharacterRescue: () => void;
+  /** 兜底工作台确认批量贴标（同时写 fields.characters + manual tag，零破坏） */
+  applyManualCharacterBatch: (
+    ids: string[],
+    characterName: string,
+    copyrightName?: string,
+  ) => number;
   addTag: (ids: string[], text: string) => void;
   removeTag: (ids: string[], text: string) => void;
   /** 拖动调整 tag 顺序（编辑小窗）：整体替换 tags 数组 */
@@ -601,6 +671,21 @@ interface LibraryState {
   setNote: (ids: string[], note: string) => void;
   /** 描述覆盖写（详情页描述文本框） */
   setDescription: (ids: string[], description: string) => void;
+  /** 详情页原位编辑基本信息：合并写入 fields 与 extra（不触碰 characters/copyrights 等未传键） */
+  updateItemBasicFields: (
+    id: string,
+    fieldsPatch: Record<string, unknown>,
+    extraPatch?: Record<string, unknown>,
+  ) => void;
+  /** 详情页原位编辑标签与角色/作品胶囊（不触碰其余 VLM fields） */
+  updateItemTagsAndChars: (
+    id: string,
+    payload: {
+      tags: LibraryTag[];
+      characters: CharacterTagEntry[];
+      copyrights: CopyrightTagEntry[];
+    },
+  ) => void;
 }
 
 let initialized = false;
@@ -1009,11 +1094,17 @@ async function openEntry(
   entry: LibraryRegistryEntry,
   opts?: { askVisionConfirm?: boolean },
 ): Promise<LibraryScanResult | null> {
-  // 切库/打开前中止旧库识图并复位 vision 状态（双保险，代次守卫已兜）；
+  // 切库/打开前中止旧库识图与本地打标并复位状态（双保险，代次守卫已兜）；
   // M3.5.3.4 中止原因逐字透传（小窗显示「已中止 · 切换或打开图库」）
   abortVisionRun("切换或打开图库");
+  abortTaggerRun();
   await indexFile.activateLibrary(entry.handle, entry.libraryId);
-  void binding.touchLastOpened(entry.libraryId);
+  // 异步加载中英别名词表与视觉图像向量（不阻塞首屏网格渲染）
+  void ensureAliasDictLoaded();
+  void visualStore.loadVisualVectors(entry.handle);
+  void binding.touchLastOpened(entry.libraryId).catch((err) => {
+    console.warn("[library] 最近打开时间写入失败", err);
+  });
   // 历史 tmp 残留一次性清扫：不 await、不阻塞打开
   void cleanupTmpResidue(entry.handle);
   // 跨库点击的 pendingDetailId 要撑到 finishScan 消费（开详情），不能随检索状态清掉
@@ -1038,6 +1129,8 @@ async function openEntry(
     scan: { ...IDLE_SCAN, running: true },
     analysis: IDLE_ANALYSIS,
     vision: IDLE_VISION,
+    tagger: initialTaggerProgress(),
+    characterRescue: null,
     visionDismissed: false,
     visionPending: false,
     settingsOpen: false,
@@ -1094,12 +1187,15 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   scan: IDLE_SCAN,
   analysis: IDLE_ANALYSIS,
   vision: IDLE_VISION,
+  tagger: initialTaggerProgress(),
+  characterRescue: null,
   visionDismissed: false,
   visionPending: false,
   settingsOpen: false,
   visionWidgetOpen: false,
   visionBatchRequest: null,
   splittingTarget: null,
+  diagNote: "",
   sharing: null,
   sortKey: "mtime",
   sortDir: "desc",
@@ -1118,56 +1214,109 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   init: async () => {
     if (initialized) return;
     initialized = true;
-    if (!isFsaSupported()) {
-      set({ phase: "unsupported" });
-      return;
-    }
-    await binding.loadRegistry();
-    set({ libraries: await binding.refreshSummaries() });
-    const latest = get().libraries.reduce<LibrarySummary | null>(
-      (best, lib) =>
-        !best || lib.lastOpenedAt > best.lastOpenedAt ? lib : best,
-      null,
-    );
-    if (!latest) {
+    // 启动链任何一步抛出都会让 phase 停在 "idle"：页面要么是 0 张空壳（旧行为），
+    // 要么是无提示的「正在准备图库…」。所以整体兜住，并额外加一条看门狗——
+    // 静默挂起（IndexedDB 阻塞 / FSA 权限申请 pending）同样不许把页面永久卡死。
+    const watchdog = setTimeout(() => {
+      if (get().phase !== "idle") return;
+      console.error("[library] 启动超时：8 秒仍停在 idle，落到 unbound 供手动重开");
       set({ phase: "unbound" });
-      return;
-    }
-    const entry = binding.getEntry(latest.libraryId);
-    if (!entry) {
-      set({ phase: "unbound" });
-      return;
-    }
-    const granted = await binding.ensureEntryPermission(entry, true);
-    if (!granted) {
-      set({
-        current: {
-          libraryId: entry.libraryId,
-          name: entry.name,
-          itemCount: 0,
-        },
-        phase: "need-permission",
-      });
-      return;
-    }
-    // F1：索引读失败中止打开时兜住——回到 unbound（常驻库列表 PR-005 可手动重开，天然重试入口）
+      toast("打开图库超时，请在「图库列表」里点一次重新打开");
+    }, 8000);
     try {
+      if (!isFsaSupported()) {
+        set({ phase: "unsupported" });
+        return;
+      }
+      // 注册表与读数都带时限：IDB 被别的标签页占着、句柄访问被浏览器挂起，
+      // 都不许让页面停在「正在准备图库…」。超时按「没有图库」处理并提示。
+      await binding.withTimeout(binding.loadRegistry(), 5000, "读取图库注册表");
+      set({
+        libraries: await binding.withTimeout(
+          binding.refreshSummaries(),
+          6000,
+          "统计各库图片数",
+        ),
+      });
+      console.info(
+        `[library] 启动：注册表 ${get().libraries.length} 个，即将自动打开最近一个`,
+      );
+      const latest = get().libraries.reduce<LibrarySummary | null>(
+        (best, lib) =>
+          !best || lib.lastOpenedAt > best.lastOpenedAt ? lib : best,
+        null,
+      );
+      if (!latest) {
+        set({ phase: "unbound" });
+        return;
+      }
+      const entry = binding.getEntry(latest.libraryId);
+      if (!entry) {
+        set({ phase: "unbound" });
+        return;
+      }
+      // 启动阶段只 query、不 request：页面刚挂载时没有用户手势，Chrome 的
+      // requestPermission 既不弹窗也不 reject（promise 永久 pending），会把启动链
+      // 挂死在「正在准备图库…」（2026-11-24 用户实测卡死）。没授权就走 need-permission，
+      // 由用户点「重新授权」这个真实手势触发申请。
+      let permission: PermissionState | undefined;
+      let note = "";
+      try {
+        permission = await binding.withTimeout(
+          ensurePermission(entry.handle, false),
+          2000,
+          "查询文件夹权限",
+        );
+      } catch (err) {
+        note = err instanceof Error ? err.message : String(err);
+        console.warn("[library] 启动时查询文件夹权限失败", err);
+      }
+      // 启动诊断：下一次再出「0 张 / 卡在准备中」，控制台这一行就能定位是权限还是 IO。
+      console.info(
+        `[library] 启动：注册表 ${get().libraries.length} 个，最近「${entry.name}」文件夹权限 = ${permission}`,
+      );
+      if (permission !== "granted") {
+        set({
+          diagNote: note,
+          current: {
+            libraryId: entry.libraryId,
+            name: entry.name,
+            itemCount: 0,
+          },
+          phase: "need-permission",
+        });
+        return;
+      }
+      // F1：索引读失败中止打开时兜住——回到 unbound（常驻库列表 PR-005 可手动重开，天然重试入口）
       await openEntry(entry, { askVisionConfirm: true });
     } catch (err) {
-      console.error("[library] 打开图库失败", err);
-      toast(err instanceof Error ? err.message : String(err));
-      set({ phase: "unbound" });
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[library] 初始化失败（注册表恢复或自动打开图库）", err);
+      toast(msg);
+      set({ phase: "unbound", diagNote: `启动失败：${msg}` });
+    } finally {
+      clearTimeout(watchdog);
     }
   },
 
   /** 绑定新文件夹（按钮 = 用户手势入口） */
-  bindNewLibrary: async () => {
+  bindNewLibrary: async (reconnectId) => {
     const previousPhase = get().phase;
     if (previousPhase === "binding" || previousPhase === "scanning") return null;
     set({ phase: "binding" });
     let entry: LibraryRegistryEntry | null = null;
     try {
-      entry = await binding.bindNewLibrary();
+      if (reconnectId) {
+        const old = binding.getEntry(reconnectId);
+        if (!old) throw new Error("找不到这个图库的注册记录");
+        const result = await binding.reconnect(old);
+        entry = result?.entry ?? null;
+        if (result && !result.persisted) {
+          toast("本次可使用所选目录。浏览器保存授权失败，下次打开可能需要重新选择。");
+        }
+      } else {
+        entry = await binding.bindNewLibrary();
+      }
       if (!entry) {
         // 用户取消：回到原有状态（missing 态保持——取消重新定位仍停留在错误提示页）
         if (get().phase === "binding") set({ phase: previousPhase });
@@ -1180,7 +1329,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       // 旧库同样已在 openEntry 内被 deactivate，故 best-effort 重新激活（同 switchTo）
       console.error("[library] 绑定失败", err);
       toast(err instanceof Error ? err.message : String(err));
-      if (get().phase === "binding") set({ phase: previousPhase });
+      if (get().phase === "binding") set({ phase: previousPhase, diagNote: err instanceof Error ? err.message : String(err) });
       // 绑定本身失败（entry 尚未拿到）时无需重激活——此时还没人 deactivate 旧库
       if (entry && (await recoverActiveLibrary(entry)) === "failed") {
         toast("当前图库状态异常，请刷新页面");
@@ -1189,41 +1338,35 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     }
   },
 
-  /** need-permission 态的「重新授权」（必须由用户手势触发） */
-  authorizeCurrent: async () => {
-    const entry = get().current
-      ? binding.getEntry(get().current!.libraryId)
-      : undefined;
-    if (!entry) return;
-    // 取原始 PermissionState（binding.ensureEntryPermission 折叠成 boolean 会丢
-    // denied / prompt 之别）：denied = 浏览器已记住拒绝，requestPermission 不再弹
-    // 提示，须指引改走「重新定位目录」；prompt = 用户刚关掉提示，重试即可（PR-006）
-    const state = await ensurePermission(entry.handle, true);
-    if (state !== "granted") {
-      toast(
-        state === "denied"
-          ? "未获得授权：浏览器已记住本次拒绝。请改用「重新定位目录」，或在浏览器站点设置中允许访问后重试。"
-          : "未获得授权：请重试，并在浏览器提示中选择「允许」。",
-      );
-      return;
-    }
-    // 重新授权后进入图库同样走识图确认（2026-08-21 用户反馈：启动/进入图库不得直接开跑）
-    await openEntry(entry, { askVisionConfirm: true });
-  },
 
   /** 切换图库：先落盘卸载当前库，再打开目标库 */
   switchTo: async (libraryId: string) => {
     if (get().current?.libraryId === libraryId) return;
-    try {
-      await indexFile.deactivateLibrary();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : String(err));
+    const entry = binding.getEntry(libraryId);
+    if (!entry) {
+      console.error("[library] 注册表里找不到该图库", libraryId);
+      toast("这个图库的句柄已经不在注册表里了，请重新绑定或重新定位目录。");
       return;
     }
-    const entry = binding.getEntry(libraryId);
-    if (!entry) return;
-    const granted = await binding.ensureEntryPermission(entry, true);
+    // 旧句柄的权限查询可能一直无响应，恢复时由新的点击直接选择原目录。
+    let granted = false;
+    let note = "";
+    try {
+      granted = await binding.withTimeout(binding.ensureEntryPermission(entry, false), 2000, "查询文件夹权限");
+    } catch (err) {
+      note = err instanceof Error ? err.message : String(err);
+    }
     if (!granted) {
+      if (get().phase === "ready") {
+        const selected = await confirmDialog({
+          title: "重新授权图库",
+          message: `请重新选择「${entry.name}」的根目录，以恢复访问。`,
+          confirmText: "选择目录",
+        });
+        if (selected) await get().bindNewLibrary(libraryId);
+        return;
+      }
+      set({ diagNote: note });
       revokeImageQuery(get()); // 以图搜图 objectURL 随复位回收（CLEARED_SEARCH 只置 null）
       set({
         current: {
@@ -1247,6 +1390,13 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       });
       return;
     }
+    // 授权已到手，这时再落盘卸载当前库（顺序只把授权提到最前，其余照旧）。
+    try {
+      await indexFile.deactivateLibrary();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+      return;
+    }
     // F1：目标库索引读失败会抛错中止打开——此处兜住：不切库，并把**原库重新激活**。
     // 前面的 deactivateLibrary 已把激活内存态清空，若不重激活，current 仍指向旧库而
     // indexFile 内存态为空 → 后续编辑静默 no-op、刷新即丢（2026-09-17 A 审查打回项）。
@@ -1266,6 +1416,8 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     const isCurrent = get().current?.libraryId === libraryId;
     if (isCurrent) {
       abortVisionRun("解绑图库"); // M3.5.3.4 中止原因逐字透传（小窗显示「已中止 · 解绑图库」）
+      abortTaggerRun();
+      void visualStore.unloadVisualVectors();
       try {
         await indexFile.deactivateLibrary();
       } catch (err) {
@@ -1289,6 +1441,8 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
               scan: IDLE_SCAN,
               analysis: IDLE_ANALYSIS,
               vision: IDLE_VISION,
+              tagger: initialTaggerProgress(),
+              characterRescue: null,
               visionDismissed: false,
               visionPending: false,
               settingsOpen: false,
@@ -1673,11 +1827,16 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
 
   setSearchQuery: (query) => set({ searchQuery: query }),
 
-  /** 互斥口径：设图片即清文本（SearchBar 的 store→输入框同步机制会自动清空输入框文本） */
-  setImageQuery: (patch, url) =>
+  /** 互斥口径：设图片即清文本与视觉逼近态（避免外部图搜图与内部逼近概念冲突） */
+  setImageQuery: (patch: AnalysisPatch, url: string) =>
     set((s) => {
       revokeImageQuery(s);
-      return { imageQuery: { url, patch }, searchQuery: "" };
+      return {
+        imageQuery: { url, patch },
+        searchQuery: "",
+        refinePositiveIds: [],
+        refineNegativeIds: [],
+      };
     }),
   clearImageQuery: () =>
     set((s) => {
@@ -1712,7 +1871,87 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
         : [...s.warmthFilter, value],
     })),
 
+  setShotFilter: (value) =>
+    set((s) => ({
+      shotFilter: s.shotFilter.includes(value)
+        ? s.shotFilter.filter((v) => v !== value)
+        : [...s.shotFilter, value],
+    })),
+
+  setAngleFilter: (value) =>
+    set((s) => ({
+      angleFilter: s.angleFilter.includes(value)
+        ? s.angleFilter.filter((v) => v !== value)
+        : [...s.angleFilter, value],
+    })),
+
+  setCompositionFilter: (value) =>
+    set((s) => ({
+      compositionFilter: s.compositionFilter.includes(value)
+        ? s.compositionFilter.filter((v) => v !== value)
+        : [...s.compositionFilter, value],
+    })),
+
+  setAspectFilter: (value) =>
+    set((s) => ({
+      aspectFilter: s.aspectFilter.includes(value)
+        ? s.aspectFilter.filter((v) => v !== value)
+        : [...s.aspectFilter, value],
+    })),
+
+  setCharacterFilter: (value) =>
+    set((s) => ({
+      characterFilter: s.characterFilter.includes(value)
+        ? s.characterFilter.filter((v) => v !== value)
+        : [...s.characterFilter, value],
+    })),
+
+  setCopyrightFilter: (value) =>
+    set((s) => ({
+      copyrightFilter: s.copyrightFilter.includes(value)
+        ? s.copyrightFilter.filter((v) => v !== value)
+        : [...s.copyrightFilter, value],
+    })),
+
   setColorFilter: (filter) => set({ colorFilter: filter }),
+
+  /** 视觉逼近正样本切换（互斥：加入 👍 自动移出 👎；若在外部以图搜图态则退出外部图态） */
+  toggleRefinePositive: (id) =>
+    set((s) => {
+      const exists = s.refinePositiveIds.includes(id);
+      if (!exists && s.imageQuery) revokeImageQuery(s);
+      return {
+        refinePositiveIds: exists
+          ? s.refinePositiveIds.filter((x) => x !== id)
+          : [...s.refinePositiveIds, id],
+        refineNegativeIds: s.refineNegativeIds.filter((x) => x !== id),
+        ...(exists ? {} : { imageQuery: null }),
+      };
+    }),
+
+  /** 视觉逼近负样本切换（互斥：加入 👎 自动移出 👍；若在外部以图搜图态则退出外部图态） */
+  toggleRefineNegative: (id) =>
+    set((s) => {
+      const exists = s.refineNegativeIds.includes(id);
+      if (!exists && s.imageQuery) revokeImageQuery(s);
+      return {
+        refineNegativeIds: exists
+          ? s.refineNegativeIds.filter((x) => x !== id)
+          : [...s.refineNegativeIds, id],
+        refinePositiveIds: s.refinePositiveIds.filter((x) => x !== id),
+        ...(exists ? {} : { imageQuery: null }),
+      };
+    }),
+
+  removeRefineId: (id) =>
+    set((s) => ({
+      refinePositiveIds: s.refinePositiveIds.filter((x) => x !== id),
+      refineNegativeIds: s.refineNegativeIds.filter((x) => x !== id),
+    })),
+
+  clearRefineNegatives: () => set({ refineNegativeIds: [] }),
+
+  clearRefine: () => set({ refinePositiveIds: [], refineNegativeIds: [] }),
   setStarredOnly: (on) => set({ starredOnly: on }),
   setFolderScope: (scope) => set({ folderScope: scope }),
   /** PR-007：跨图库搜索开关即改即存（localStorage；写入失败静默，不影响本次会话） */
@@ -1984,6 +2223,100 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
 
   setVisionWidgetOpen: (open) => set({ visionWidgetOpen: open }),
 
+  startTaggerQueue: async (itemIds) => {
+    const cur = get().current;
+    if (!cur) return;
+    const entry = await binding.getEntry(cur.libraryId);
+    if (!entry) return;
+    set({ visionDismissed: false });
+    const res = await runTaggerQueue(
+      entry.handle,
+      {
+        onProgress: (p) => set({ tagger: p }),
+        onItemUpdated: () => {
+          set({ items: indexFile.listItems() });
+        },
+      },
+      itemIds ? { itemIds } : undefined,
+    );
+    set({ items: indexFile.listItems() });
+    if (res.blockedReason) {
+      toast(res.blockedReason);
+      return;
+    }
+    if (res.done === 0 && res.failed === 0) {
+      toast("当前图库所有图片均已完成角色识别");
+      return;
+    }
+    if (res.failed > 0) {
+      toast(`角色识别完成 ${res.done} 张（命中角色/作品 ${res.tagged} 张，失败 ${res.failed} 张）`);
+    } else {
+      toast(`角色识别完成 ${res.done} 张（命中角色/作品 ${res.tagged} 张 · 零费用）`);
+    }
+  },
+
+  abortTaggerQueue: () => {
+    abortTaggerRun();
+  },
+
+  syncVisualVectors: async (itemIds) => {
+    const cur = get().current;
+    if (!cur) return;
+    const entry = await binding.getEntry(cur.libraryId);
+    if (!entry) return;
+    set({ visionDismissed: false });
+    const res = await visualStore.syncVisualEmbeddings(
+      entry.handle,
+      itemIds ? { itemIds } : undefined,
+    );
+    if (res.error) {
+      toast(res.error);
+      return;
+    }
+    if (res.done === 0) {
+      toast("所有图片均已提取最新视觉图像向量");
+    } else {
+      toast(`已提取 ${res.done} 张视觉图像向量（SigLIP 2）`);
+    }
+  },
+
+  abortVisualVectors: () => {
+    visualStore.abortVisualSync();
+  },
+
+  openCharacterRescue: (seedIds, opts) => {
+    const cleaned = Array.from(new Set(seedIds.filter(Boolean)));
+    if (cleaned.length === 0) return;
+    set({
+      characterRescue: {
+        seedIds: cleaned,
+        initialName: opts?.initialName,
+        initialCopyright: opts?.initialCopyright,
+      },
+    });
+  },
+
+  closeCharacterRescue: () => set({ characterRescue: null }),
+
+  applyManualCharacterBatch: (ids, characterName, copyrightName) => {
+    const name = characterName.trim();
+    if (!name || ids.length === 0) return 0;
+    let updated = 0;
+    for (const id of ids) {
+      const it = indexFile.getItem(id);
+      if (!it) continue;
+      const patch = buildManualCharacterPatch(it, name, copyrightName);
+      indexFile.updateItem(id, patch);
+      updated += 1;
+    }
+    if (updated > 0) {
+      const nextItems = indexFile.listItems();
+      set({ items: nextItems });
+      void vectorStore.syncEmbeddings(nextItems);
+    }
+    return updated;
+  },
+
   /** 批量加 tag：trim 去空、同文本去重置顶尾；末尾同步展示层 */
   addTag: (ids, text) => {
     const trimmed = text.trim();
@@ -2184,6 +2517,59 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       if (item.description !== description) markItemsTextEdited();
       indexFile.updateItem(id, { description });
     }
+    set({ items: indexFile.listItems() });
+  },
+
+  /** 详情页原位编辑基本信息：合并写入 fields 与 extra，空串/空数组移除该键，保留未传键 */
+  updateItemBasicFields: (id, fieldsPatch, extraPatch) => {
+    const item = indexFile.getItem(id);
+    if (!item) return;
+    const nextFields: Record<string, unknown> = { ...item.fields };
+    for (const [k, v] of Object.entries(fieldsPatch)) {
+      if (
+        v === undefined ||
+        v === null ||
+        v === "" ||
+        (Array.isArray(v) && v.length === 0)
+      ) {
+        delete nextFields[k];
+      } else {
+        nextFields[k] = v;
+      }
+    }
+    const patch: Partial<LibraryIndexItem> = { fields: nextFields };
+    if (extraPatch) {
+      const nextExtra: Record<string, unknown> = { ...item.extra };
+      for (const [k, v] of Object.entries(extraPatch)) {
+        if (
+          v === undefined ||
+          v === null ||
+          v === "" ||
+          (Array.isArray(v) && v.length === 0)
+        ) {
+          delete nextExtra[k];
+        } else {
+          nextExtra[k] = v;
+        }
+      }
+      patch.extra = nextExtra;
+    }
+    markItemsTextEdited();
+    indexFile.updateItem(id, patch);
+    set({ items: indexFile.listItems() });
+  },
+
+  /** 详情页原位编辑标签与角色/作品胶囊（保留其余 VLM fields 不变） */
+  updateItemTagsAndChars: (id, { tags, characters, copyrights }) => {
+    const item = indexFile.getItem(id);
+    if (!item) return;
+    const nextFields: Record<string, unknown> = { ...item.fields };
+    if (characters.length > 0) nextFields.characters = characters;
+    else delete nextFields.characters;
+    if (copyrights.length > 0) nextFields.copyrights = copyrights;
+    else delete nextFields.copyrights;
+    markItemsTextEdited();
+    indexFile.updateItem(id, { tags, fields: nextFields });
     set({ items: indexFile.listItems() });
   },
 }));

@@ -5,6 +5,7 @@
  */
 
 import { getDB, SETTINGS_STORE } from "../../../core/storage/idb";
+import { defaultTaggerSettings, type TaggerGlobalSettings } from "../tagger/types";
 import { setCustomProviders } from "./providers";
 
 /**
@@ -60,6 +61,8 @@ export interface VisionGlobalSettings {
   autoRecognizeNew: boolean;
   /** 用户自定义供应商（2026-09-26，OpenAI 兼容）；空数组 = 无 */
   customProviders: CustomProviderConfig[];
+  /** 本地二次元角色识别与视觉向量配置 */
+  tagger: TaggerGlobalSettings;
 }
 
 const KEY = "vision-global";
@@ -93,6 +96,7 @@ function defaultVisionGlobal(): VisionGlobalSettings {
     budgetLimit: 0,
     autoRecognizeNew: true,
     customProviders: [],
+    tagger: defaultTaggerSettings(),
   };
 }
 
@@ -120,6 +124,10 @@ export async function loadVisionGlobal(): Promise<VisionGlobalSettings> {
     customProviders: ((stored?.customProviders ?? []) as CustomProviderConfig[]).map(
       (p) => ({ priceInput: 0, priceCached: 0, priceOutput: 0, ...p }),
     ),
+    tagger: {
+      ...defaultTaggerSettings(),
+      ...((stored?.tagger ?? {}) as Partial<TaggerGlobalSettings>),
+    },
   };
   setCustomProviders(settings.customProviders);
   return settings;

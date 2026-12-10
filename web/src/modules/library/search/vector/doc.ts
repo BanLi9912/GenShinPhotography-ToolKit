@@ -13,6 +13,7 @@
  */
 import type { LibraryIndexItem } from "../../index/indexFile";
 import { fnv1a } from "../../index/indexFile";
+import { readItemCharacters, readItemCopyrights } from "../../tagger/client";
 
 /** 文档总长上限（与 PoC 一致；再长截断，避免嵌入超大文本） */
 const DOC_MAX_LEN = 2000;
@@ -38,6 +39,28 @@ export function buildDoc(item: LibraryIndexItem): string {
   pushStr(item.description);
   pushStr(item.note);
   const fields = item.fields && typeof item.fields === "object" ? item.fields : {};
+  // 本地二次元角色小模型结构化字段（角色名/作品/别名进入向量文档，变更自动触发 docHash 重嵌）
+  const characters = readItemCharacters(item);
+  if (characters.length > 0) {
+    const charParts: string[] = [];
+    for (const ch of characters) {
+      if (ch.name) charParts.push(ch.name);
+      if (ch.copyright) charParts.push(ch.copyright);
+      if (Array.isArray(ch.aliases)) {
+        for (const a of ch.aliases.slice(0, 3)) {
+          if (a) charParts.push(a);
+        }
+      }
+    }
+    if (charParts.length > 0) seg.push(Array.from(new Set(charParts)).join(" "));
+  }
+  const copyrights = readItemCopyrights(item);
+  if (copyrights.length > 0) {
+    const copyParts = copyrights
+      .map((c) => c.name)
+      .filter((n) => n && n !== "原创");
+    if (copyParts.length > 0) seg.push(Array.from(new Set(copyParts)).join(" "));
+  }
   for (const k of TEXT_FIELD_KEYS) pushStr(fields[k]);
   for (const k of TERM_ARRAY_KEYS) {
     const arr = fields[k];

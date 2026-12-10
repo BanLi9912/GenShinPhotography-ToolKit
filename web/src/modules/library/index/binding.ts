@@ -9,6 +9,7 @@ import {
   ensurePermission,
   pickDirectory,
   readJsonFile,
+  readJsonFileEx,
   writeFileAtomic,
 } from "../../../core/storage/fsa";
 import { getDB, LIBRARIES_STORE } from "../../../core/storage/idb";
@@ -58,14 +59,11 @@ export async function loadRegistry(): Promise<void> {
   }
 }
 
-async function persistRegistry(): Promise<void> {
+async function saveEntry(entry: LibraryRegistryEntry): Promise<LibraryRegistryEntry> {
   const db = await getDB();
-  const tx = db.transaction(LIBRARIES_STORE, "readwrite");
-  await tx.store.clear();
-  for (const entry of registry.values()) {
-    await tx.store.put(entry, entry.libraryId);
-  }
-  await tx.done;
+  await db.put(LIBRARIES_STORE, entry, entry.libraryId);
+  registry.set(entry.libraryId, entry);
+  return entry;
 }
 
 export function listSummaries(): LibrarySummary[] {
@@ -81,6 +79,30 @@ export function listSummaries(): LibrarySummary[] {
     }));
 }
 
+/**
+ * 给「只为展示」的异步读加时限：启动链绝不许无限挂起。
+ * 2026-11-24 实测：浏览器里句柄授权退回 prompt 后，Chromium 对无手势的句柄访问
+ * 既不弹窗也不 reject，promise 永久 pending。过去这里没有任何时限，直接把启动链挂死。
+ */
+export function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(label + ' 超时（' + Math.round(ms / 1000) + ' 秒无响应）')),
+      ms,
+    );
+    task.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 /** 补齐各库图片数（读 meta.json 的 stats.files，不打开图库/不扫盘） */
 export async function refreshSummaries(): Promise<LibrarySummary[]> {
   const summaries = listSummaries();
@@ -88,10 +110,31 @@ export async function refreshSummaries(): Promise<LibrarySummary[]> {
     summaries.map(async (summary) => {
       const entry = registry.get(summary.libraryId);
       if (!entry) return;
-      const meta = await readJsonFile<LibraryMeta>(
-        entry.handle,
-        ".ystk/meta.json",
-      );
+      // 未授权的句柄一律不碰文件系统：先 query（query 不弹窗、不会挂起），
+      // 只有 granted 才读 meta；prompt / denied 时 itemCount 保持 null。
+      let permission: PermissionState = "prompt";
+      try {
+        permission = await withTimeout(
+          ensurePermission(entry.handle, false),
+          2000,
+          "查询文件夹权限",
+        );
+      } catch (err) {
+        console.warn("[library] 查询权限失败，跳过该库读数", entry.libraryId, err);
+        return;
+      }
+      if (permission !== "granted") return;
+      let meta: LibraryMeta | null = null;
+      try {
+        meta = await withTimeout(
+          readJsonFile<LibraryMeta>(entry.handle, ".ystk/meta.json"),
+          3000,
+          "读取 meta.json",
+        );
+      } catch (err) {
+        console.warn("[library] 读取 meta.json 超时，跳过该库读数", entry.libraryId, err);
+        return;
+      }
       if (meta && typeof meta.stats?.files === "number") {
         summary.itemCount = meta.stats.files;
       }
@@ -108,8 +151,7 @@ export function getEntry(libraryId: string): LibraryRegistryEntry | undefined {
 export async function touchLastOpened(libraryId: string): Promise<void> {
   const entry = registry.get(libraryId);
   if (!entry) return;
-  entry.lastOpenedAt = Date.now();
-  await persistRegistry();
+  await saveEntry({ ...entry, lastOpenedAt: Date.now() });
 }
 
 /**
@@ -132,11 +174,14 @@ export async function bindNewLibrary(): Promise<LibraryRegistryEntry | null> {
 export async function bindHandle(
   handle: FileSystemDirectoryHandle,
 ): Promise<LibraryRegistryEntry> {
-  const meta = await readJsonFile<LibraryMeta>(handle, ".ystk/meta.json");
+  const result = await readJsonFileEx<LibraryMeta>(handle, ".ystk/meta.json");
+  if (result.status === "error") throw result.error;
+  const meta = result.status === "ok" ? result.value : null;
   const existingId =
     meta && typeof meta.libraryId === "string" ? meta.libraryId : null;
 
   if (!existingId) {
+    if (result.status === "ok") throw new Error("图库元数据缺少标识，无法绑定。");
     // 拆分半成品（2026-11-18 任务卡 §4 B6）：.ystk 里只有未完成标记、还没有 meta.json。
     // 此时绝不能走下面「无 meta → 生成新 id + 写空索引」——那会把已经写好的 index.json
     // 当成不存在，直接覆盖成 []。识别出来就停手，让用户回原图库继续拆分。
@@ -171,9 +216,7 @@ export async function bindHandle(
         handle,
         lastOpenedAt: Date.now(),
       };
-      registry.set(existingId, updated);
-      await persistRegistry();
-      return updated;
+      return saveEntry(updated);
     }
     const entry: LibraryRegistryEntry = {
       libraryId: existingId,
@@ -183,9 +226,7 @@ export async function bindHandle(
       createdAt: Date.now(),
       lastOpenedAt: Date.now(),
     };
-    registry.set(existingId, entry);
-    await persistRegistry();
-    return entry;
+    return saveEntry(entry);
   }
 
   const libraryId = randomLibraryId();
@@ -204,21 +245,46 @@ export async function bindHandle(
     createdAt: Date.now(),
     lastOpenedAt: Date.now(),
   };
-  registry.set(libraryId, entry);
-  await persistRegistry();
-  return entry;
+  return saveEntry(entry);
 }
 
-/** 权限续期（授权按钮必须由用户手势触发）；granted 返回 true */
+/** 重新选择旧库时只读元数据核对身份，不进入新库初始化流程。 */
+export async function reconnect(entry: LibraryRegistryEntry) {
+  const handle = await pickDirectory();
+  if (!handle) return null;
+  const result = await readJsonFileEx<LibraryMeta>(handle, ".ystk/meta.json");
+  if (result.status === "error") throw result.error;
+  if (result.status !== "ok" || result.value?.libraryId !== entry.libraryId) {
+    throw new Error(`所选目录与「${entry.name}」的图库标识不符，请选择该图库的根目录。`);
+  }
+  const updated = { ...entry, handle, pathHint: handle.name, lastOpenedAt: Date.now() };
+  try {
+    await saveEntry(updated);
+    return { entry: updated, persisted: true };
+  } catch (err) {
+    console.warn("[library] 浏览器未能保存重新选择的目录句柄", err);
+    registry.set(entry.libraryId, updated);
+    return { entry: updated, persisted: false };
+  }
+}
+
+/** 权限续期（授权按钮必须由用户手势触发）；granted 返回 true。
+ *  异常一律按未授权处理：句柄失效/浏览器策略/无手势申请都不该打断调用方流程。 */
 export async function ensureEntryPermission(
   entry: LibraryRegistryEntry,
   request: boolean,
 ): Promise<boolean> {
-  return (await ensurePermission(entry.handle, request)) === "granted";
+  try {
+    return (await ensurePermission(entry.handle, request)) === "granted";
+  } catch (err) {
+    console.warn("[library] 权限续期异常，按未授权处理", entry.libraryId, err);
+    return false;
+  }
 }
 
 /** 移除注册表记录；不删磁盘 `.ystk`（解绑 ≠ 删除索引） */
 export async function unbindLibrary(libraryId: string): Promise<void> {
+  const db = await getDB();
+  await db.delete(LIBRARIES_STORE, libraryId);
   registry.delete(libraryId);
-  await persistRegistry();
 }

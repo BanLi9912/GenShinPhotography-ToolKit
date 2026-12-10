@@ -18,6 +18,19 @@ import type { ReactNode } from "react";
 import { confirmDialog } from "../../ui/confirm";
 import { toast } from "../../ui/toast";
 
+interface LocalInstallProgress {
+  running: boolean;
+  file: string;
+  fileIndex: number;
+  fileCount: number;
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  stage: string;
+  error: string | null;
+  updatedAt: number;
+}
+
 /** 中间件 GET /api/components 的响应（字段与 vite.config.ts 的 ComponentsReport 对齐） */
 interface ComponentsReport {
   node: { ok: boolean; version: string; path: string; required: string };
@@ -29,12 +42,30 @@ interface ComponentsReport {
   cuganMissing: string[];
   assetsDir: string;
   srModelsDir: string;
+  localModelsDir?: string;
+  animeTagger?: {
+    ok: boolean;
+    missing: string[];
+    modelBytes: number;
+    activeEp: "dml" | "cpu" | null;
+    ortAvailable: boolean;
+  };
+  visualEncoder?: {
+    ok: boolean;
+    missing: string[];
+    modelBytes: number;
+    modelFile: string | null;
+    activeEp: "dml" | "cpu" | null;
+    ortAvailable: boolean;
+  };
   installable: {
     deps: boolean;
     node: boolean;
     superres2x: boolean;
     texture: boolean;
     cugan: boolean;
+    animeTagger?: boolean;
+    visualEncoder?: boolean;
   };
 }
 
@@ -94,7 +125,14 @@ export function ComponentsPanel() {
     ollama: null,
   });
   /** 正在跑的安装目标（区分为按钮态） */
-  const [installing, setInstalling] = useState<"texture" | "cugan" | null>(null);
+  const [installing, setInstalling] = useState<
+    "texture" | "cugan" | "animeTagger" | "visualEncoder" | null
+  >(null);
+  /** 流式下载进度（Camie Tagger v2 / SigLIP 2） */
+  const [localInstall, setLocalInstall] = useState<{
+    animeTagger: LocalInstallProgress;
+    visualEncoder: LocalInstallProgress;
+  } | null>(null);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -160,14 +198,73 @@ export function ComponentsPanel() {
     void recheck(false);
   }, [recheck]);
 
-  /** 两条可选线的安装动作 */
-  const install = (target: "texture" | "cugan") => {
+  /** 轮询本地 ONNX 模型流式下载进度（有下载在进行时每 1s 刷新一次，完成后自动 recheck） */
+  const pollInstallStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/components/install-status");
+      const ct = res.headers.get("content-type") ?? "";
+      if (!res.ok || !ct.includes("application/json")) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        install?: {
+          animeTagger: LocalInstallProgress;
+          visualEncoder: LocalInstallProgress;
+        };
+      };
+      if (!alive.current || !data.ok || !data.install) return;
+      setLocalInstall(data.install);
+    } catch {
+      /* 忽略轮询失败 */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!serverUp) return;
+    void pollInstallStatus();
+  }, [serverUp, pollInstallStatus]);
+
+  const anyLocalRunning =
+    !!localInstall?.animeTagger.running || !!localInstall?.visualEncoder.running;
+
+  useEffect(() => {
+    if (!anyLocalRunning) return;
+    const timer = window.setInterval(() => {
+      void pollInstallStatus();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [anyLocalRunning, pollInstallStatus]);
+
+  const prevLocalRunning = useRef(false);
+  useEffect(() => {
+    if (prevLocalRunning.current && !anyLocalRunning) {
+      void fetchReport();
+    }
+    prevLocalRunning.current = anyLocalRunning;
+  }, [anyLocalRunning, fetchReport]);
+
+  /** 可选模型线的安装动作 */
+  const install = (
+    target: "texture" | "cugan" | "animeTagger" | "visualEncoder",
+  ) => {
+    const title =
+      target === "texture"
+        ? "安装纹理保全模型"
+        : target === "cugan"
+          ? "安装 CUGAN 3x/4x 模型"
+          : target === "animeTagger"
+            ? "安装二次元角色识别模型（Camie Tagger v2）"
+            : "安装视觉图像向量模型（SigLIP 2）";
+    const message =
+      target === "texture"
+        ? "将安装纹理保全线的两个模型：1x-SuperScale（抗锯齿）+ AnimeSharpV4 2x（纹理锐化）\n\n· 体积：约 33MB + 8.5MB 原始权重（另需 Python 转换工具链，首次约 200MB）\n· 来源：模型作者 Kim2091 的官方渠道（HuggingFace 官方 safetensors + GitHub Release）\n· 流程：作者未提供可直接用的 ONNX，两个模型都在本地转换（convert.py 自带数值校验）\n· 许可：CC BY-NC-SA 4.0（非商用、仅本地使用，请勿再分发）\n· 安装**在后台运行**（不会弹窗口），完成后回到本面板点「重新检测」查看结果"
+        : target === "cugan"
+          ? "将安装 Real-CUGAN 3x/4x 全部六档模型（含 Python 转换工具链）：\n\n· 体积：约 1GB+（torch CPU 轮子约 200MB + 权重约 60MB）\n· 耗时：10-30 分钟\n· 流程：装 Python（已装则跳过）→ 隔离 venv + torch → 从 bilibili 官方 ModelScope 渠道下载 6 个 .pth → 本地转换（自带数值校验）\n· 权重本地转换、本地使用，我们不分发任何权重文件\n· 安装**在后台运行**（不会弹窗口），可随时查看日志文件跟进；完成后回到本面板点「重新检测」查看结果"
+          : target === "animeTagger"
+            ? "将直接下载 Camie Tagger v2 官方 ONNX 模型与 7 万+ 标签词表（无需 Python）：\n\n· 体积：约 789MB（模型）+ 词表 JSON\n· 来源：HuggingFace Camais03/camie-tagger-v2（优先走 hf-mirror 镜像，失败自动回退官方）\n· 用途：零云端费用补标存量图库二次元角色/作品，以及新图 VLM 识图前先验上下文注入\n· 运行：本地 Node onnxruntime-node（DirectML GPU 优先 / CPU 自动回退）\n· 下载过程可在本面板实时查看百分比进度"
+            : "将直接下载 SigLIP 2 Base Patch16-384 视觉编码器 ONNX 模型（无需 Python）：\n\n· 体积：约 204MB（FP16 轻量版，不可用时自动回退 373MB FP32 版）\n· 来源：HuggingFace onnx-community/siglip2-base-patch16-384-ONNX（镜像优先）\n· 用途：支持「标 1~2 张一键捞同角色批量打标」兜底，并升级多轮视觉逼近为图文双向量融合\n· 下载过程可在本面板实时查看百分比进度";
     void confirmDialog({
-      title: target === "texture" ? "安装纹理保全模型" : "安装 CUGAN 3x/4x 模型",
-      message:
-        target === "texture"
-          ? "将安装纹理保全线的两个模型：1x-SuperScale（抗锯齿）+ AnimeSharpV4 2x（纹理锐化）\n\n· 体积：约 33MB + 8.5MB 原始权重（另需 Python 转换工具链，首次约 200MB）\n· 来源：模型作者 Kim2091 的官方渠道（HuggingFace 官方 safetensors + GitHub Release）\n· 流程：作者未提供可直接用的 ONNX，两个模型都在本地转换（convert.py 自带数值校验）\n· 许可：CC BY-NC-SA 4.0（非商用、仅本地使用，请勿再分发）\n· 安装**在后台运行**（不会弹窗口），完成后回到本面板点「重新检测」查看结果"
-          : "将安装 Real-CUGAN 3x/4x 全部六档模型（含 Python 转换工具链）：\n\n· 体积：约 1GB+（torch CPU 轮子约 200MB + 权重约 60MB）\n· 耗时：10-30 分钟\n· 流程：装 Python（已装则跳过）→ 隔离 venv + torch → 从 bilibili 官方 ModelScope 渠道下载 6 个 .pth → 本地转换（自带数值校验）\n· 权重本地转换、本地使用，我们不分发任何权重文件\n· 安装**在后台运行**（不会弹窗口），可随时查看日志文件跟进；完成后回到本面板点「重新检测」查看结果",
+      title,
+      message,
       confirmText: "开始安装",
     }).then((ok) => {
       if (!ok) return;
@@ -191,8 +288,10 @@ export function ComponentsPanel() {
             toast(data.reason ?? data.error ?? "安装启动失败");
             return;
           }
-          // 后台模式下把日志路径带出来（用户唯一的进度可见入口）
-          if (data.mode === "script" && data.log) {
+          if (data.mode === "stream") {
+            void pollInstallStatus();
+            toast(data.message ?? "已开始下载模型");
+          } else if (data.mode === "script" && data.log) {
             toast(`安装已在后台启动，日志：${data.log}`);
           } else {
             toast(data.message ?? "已启动安装");
@@ -214,6 +313,12 @@ export function ComponentsPanel() {
   const asset2xOk = serverUp ? !!report?.superres2x.ok : null;
   const textureOk = serverUp ? report?.textureMissing.length === 0 : null;
   const cuganOk = serverUp ? report?.cuganMissing.length === 0 : null;
+  const taggerOk = serverUp ? !!report?.animeTagger?.ok : null;
+  const visualOk = serverUp ? !!report?.visualEncoder?.ok : null;
+  const taggerProg = localInstall?.animeTagger;
+  const visualProg = localInstall?.visualEncoder;
+
+  const fmtMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
 
   const disabledAction = (label: string, title = "后续版本提供") => (
     <button type="button" className="sc-cmp__btn" disabled title={title}>
@@ -289,6 +394,92 @@ export function ComponentsPanel() {
       {/* --- 可选组 --- */}
       <div className="sc-cmp__group-title">可选模型组件</div>
       <ul className="sc-cmp__list">
+        <Row
+          name="二次元角色识别"
+          tone={tone(taggerOk)}
+          text={
+            taggerProg?.running
+              ? `下载中 ${taggerProg.percent}%`
+              : taggerOk === null
+                ? "未知"
+                : taggerOk
+                  ? "已就绪"
+                  : "未安装"
+          }
+          detail={
+            taggerProg?.running
+              ? `${taggerProg.stage}${taggerProg.totalBytes > 0 ? `（${fmtMb(taggerProg.receivedBytes)} / ${fmtMb(taggerProg.totalBytes)}）` : ""}`
+              : taggerProg?.error
+                ? `上次下载失败：${taggerProg.error}`
+                : taggerOk
+                  ? `Camie Tagger v2（${fmtMb(report?.animeTagger?.modelBytes ?? 0)}${report?.animeTagger?.activeEp ? ` · ${report.animeTagger.activeEp.toUpperCase()}` : ""}，零费用补标与 VLM 先验）`
+                  : "Camie Tagger v2 ONNX（约 789MB，覆盖 7 万+ 二次元角色/作品标签，免 Python）"
+          }
+          action={
+            taggerOk ? (
+              <button type="button" className="sc-cmp__btn" disabled title="已安装">
+                已安装
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="sc-cmp__btn"
+                disabled={!serverUp || installing === "animeTagger" || !!taggerProg?.running}
+                onClick={() => install("animeTagger")}
+                title={!serverUp ? "需要本地服务" : "从 HuggingFace 镜像流式下载 Camie Tagger v2"}
+              >
+                {taggerProg?.running
+                  ? `${taggerProg.percent}%`
+                  : installing === "animeTagger"
+                    ? "启动中…"
+                    : "安装"}
+              </button>
+            )
+          }
+        />
+        <Row
+          name="视觉图像向量"
+          tone={tone(visualOk)}
+          text={
+            visualProg?.running
+              ? `下载中 ${visualProg.percent}%`
+              : visualOk === null
+                ? "未知"
+                : visualOk
+                  ? "已就绪"
+                  : "未安装"
+          }
+          detail={
+            visualProg?.running
+              ? `${visualProg.stage}${visualProg.totalBytes > 0 ? `（${fmtMb(visualProg.receivedBytes)} / ${fmtMb(visualProg.totalBytes)}）` : ""}`
+              : visualProg?.error
+                ? `上次下载失败：${visualProg.error}`
+                : visualOk
+                  ? `SigLIP 2 Vision（${fmtMb(report?.visualEncoder?.modelBytes ?? 0)}${report?.visualEncoder?.activeEp ? ` · ${report.visualEncoder.activeEp.toUpperCase()}` : ""}，捞同角色与视觉逼近融合）`
+                  : "SigLIP 2 Base 384 FP16（约 204MB，用于标 1~2 张捞同角色与双轨视觉逼近，免 Python）"
+          }
+          action={
+            visualOk ? (
+              <button type="button" className="sc-cmp__btn" disabled title="已安装">
+                已安装
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="sc-cmp__btn"
+                disabled={!serverUp || installing === "visualEncoder" || !!visualProg?.running}
+                onClick={() => install("visualEncoder")}
+                title={!serverUp ? "需要本地服务" : "从 HuggingFace 镜像流式下载 SigLIP 2 Vision"}
+              >
+                {visualProg?.running
+                  ? `${visualProg.percent}%`
+                  : installing === "visualEncoder"
+                    ? "启动中…"
+                    : "安装"}
+              </button>
+            )
+          }
+        />
         <Row
           name="纹理保全线"
           tone={tone(textureOk)}

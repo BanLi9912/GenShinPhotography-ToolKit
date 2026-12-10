@@ -94,6 +94,9 @@ export function BatchPanel({ leaving = false }: { leaving?: boolean }) {
   const clearSelection = useLibraryStore((s) => s.clearSelection);
   const setSelectMode = useLibraryStore((s) => s.setSelectMode);
   const requestVisionBatch = useLibraryStore((s) => s.requestVisionBatch);
+  const startTaggerQueue = useLibraryStore((s) => s.startTaggerQueue);
+  const openCharacterRescue = useLibraryStore((s) => s.openCharacterRescue);
+  const taggerRunning = useLibraryStore((s) => s.tagger.running);
   const items = useLibraryStore((s) => s.items);
   const current = useLibraryStore((s) => s.current);
   const navigate = useNavigate();
@@ -116,6 +119,21 @@ export function BatchPanel({ leaving = false }: { leaving?: boolean }) {
   const handleBatchVision = () => {
     if (selectedArray.length === 0) return;
     requestVisionBatch(selectedArray);
+  };
+
+  /** 本地小模型批量角色识别（零云端费用，不动 VLM 描述） */
+  const handleBatchTagger = () => {
+    if (selectedArray.length === 0) return;
+    setSelectMode(false);
+    void startTaggerQueue(selectedArray);
+  };
+
+  /** 以选中图作为种子图，一键捞出同角色候选图并批量贴标 */
+  const handleCharacterRescue = () => {
+    if (selectedArray.length === 0) return;
+    const seeds = selectedArray.slice(0, 6);
+    setSelectMode(false);
+    openCharacterRescue(seeds);
   };
 
   /**
@@ -304,6 +322,27 @@ export function BatchPanel({ leaving = false }: { leaving?: boolean }) {
               onClick={handleBatchVision}
             >
               批量识图{hasSelection ? `（${pendingSelected}）` : ""}
+            </button>
+          </div>
+          {/* 本地角色识别（零费用）+ 捞同角色兜底打标 */}
+          <div className="lib-batchpanel__row">
+            <button
+              type="button"
+              className="lib-toolbar__btn"
+              disabled={!hasSelection || taggerRunning}
+              title="使用本地 Camie Tagger v2 识别二次元角色与作品（零 API 费用，不动已有描述）"
+              onClick={handleBatchTagger}
+            >
+              {taggerRunning ? "识别中…" : "识别角色"}
+            </button>
+            <button
+              type="button"
+              className="lib-toolbar__btn"
+              disabled={!hasSelection}
+              title="以选中 1~6 张为种子图，从全库捞出同角色候选图并一键批量贴标"
+              onClick={handleCharacterRescue}
+            >
+              捞同角色
             </button>
           </div>
           {/* 批量送画布（任务 M3.6 R5.2）：上限 50 张/次，超出截断并提示 */}

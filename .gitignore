@@ -7,6 +7,9 @@ dist-ssr/
 # 本地便携 Node.js 运行时（不入库）
 .tools/
 
+# 本地 ONNX 推理模型权重（不入库）
+web/local-models/
+
 # 日志
 logs/
 *.log
@@ -36,3 +39,4 @@ AGENTS.md
 HANDOFF.md
 CLAUDE.md
 CODEX.md
+discipline.md

@@ -1,4 +1,9 @@
 import { createLibraryBackupStore } from "./server/libraryBackup.js";
+import {
+  createLocalInferenceManager,
+  type InferenceDevice,
+  type LocalModelTarget,
+} from "./server/localInference.js";
 import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -10,6 +15,7 @@ import react from "@vitejs/plugin-react";
 
 const webRoot = dirname(fileURLToPath(import.meta.url));
 const ortJsDir = resolve(webRoot, "public/superres-assets/js");
+const localInference = createLocalInferenceManager(webRoot);
 
 /**
  * onnxruntime-web 会在运行时动态 import ORT 的 Emscripten 胶水 .mjs；
@@ -659,12 +665,30 @@ interface ComponentsReport {
   cuganMissing: string[];
   assetsDir: string;
   srModelsDir: string;
+  localModelsDir: string;
+  animeTagger: {
+    ok: boolean;
+    missing: string[];
+    modelBytes: number;
+    activeEp: "dml" | "cpu" | null;
+    ortAvailable: boolean;
+  };
+  visualEncoder: {
+    ok: boolean;
+    missing: string[];
+    modelBytes: number;
+    modelFile: string | null;
+    activeEp: "dml" | "cpu" | null;
+    ortAvailable: boolean;
+  };
   installable: {
     deps: boolean;
     node: boolean;
     superres2x: boolean;
     texture: boolean;
     cugan: boolean;
+    animeTagger: boolean;
+    visualEncoder: boolean;
   };
 }
 
@@ -702,6 +726,7 @@ function computeComponents(): ComponentsReport {
   const proExpected = [...PRO_TEXTURE_FILES, ...PRO_CUGAN_FILES];
   const proInstalled = proExpected.filter((f) => fileReady(join(srModelsDir, f)));
   const proMissing = proExpected.filter((f) => !proInstalled.includes(f));
+  const localStatus = localInference.getStatus();
   const report: ComponentsReport = {
     node: {
       ok: nodeVersionOk(nodeVersion),
@@ -717,13 +742,31 @@ function computeComponents(): ComponentsReport {
     cuganMissing: PRO_CUGAN_FILES.filter((f) => !fileReady(join(srModelsDir, f))),
     assetsDir,
     srModelsDir,
-    // 必需组件不提供安装动作（那是 scripts/install.bat 的职责），只有两条可选线是真按钮
+    localModelsDir: localStatus.modelsDir,
+    animeTagger: {
+      ok: localStatus.animeTagger.installed,
+      missing: localStatus.animeTagger.missing,
+      modelBytes: localStatus.animeTagger.modelBytes,
+      activeEp: localStatus.animeTagger.activeEp,
+      ortAvailable: localStatus.ortAvailable,
+    },
+    visualEncoder: {
+      ok: localStatus.visualEncoder.installed,
+      missing: localStatus.visualEncoder.missing,
+      modelBytes: localStatus.visualEncoder.modelBytes,
+      modelFile: localStatus.visualEncoder.modelFile,
+      activeEp: localStatus.visualEncoder.activeEp,
+      ortAvailable: localStatus.ortAvailable,
+    },
+    // 必需组件不提供安装动作（那是 scripts/install.bat 的职责），可选线是真按钮
     installable: {
       deps: false,
       node: false,
       superres2x: false,
       texture: true,
       cugan: true,
+      animeTagger: true,
+      visualEncoder: true,
     },
   };
   componentsCache.report = report;
@@ -851,14 +894,32 @@ function serveSystemComponents(): Plugin {
           return;
         }
 
-        if (pathname !== "/api/components" && pathname !== "/api/components/install") {
+        if (
+          pathname !== "/api/components" &&
+          pathname !== "/api/components/install" &&
+          pathname !== "/api/components/install-status"
+        ) {
           return next();
+        }
+
+        if (pathname === "/api/components/install-status") {
+          if (req.method !== "GET") {
+            sendJson(res, 405, { ok: false, error: "仅支持 GET" });
+            return;
+          }
+          componentsCache.at = 0;
+          sendJson(res, 200, { ok: true, install: localInference.getStatus().install });
+          return;
         }
 
         if (pathname === "/api/components") {
           if (req.method !== "GET") {
             sendJson(res, 405, { ok: false, error: "仅支持 GET" });
             return;
+          }
+          const inst = localInference.getStatus().install;
+          if (inst.animeTagger.running || inst.visualEncoder.running) {
+            componentsCache.at = 0;
           }
           sendJson(res, 200, computeComponents());
           return;
@@ -878,10 +939,34 @@ function serveSystemComponents(): Plugin {
           }
           const target = typeof body.target === "string" ? body.target : "";
           // target 白名单：拒绝其余一切值，绝不透传命令
-          if (target !== "texture" && target !== "cugan") {
+          if (
+            target !== "texture" &&
+            target !== "cugan" &&
+            target !== "animeTagger" &&
+            target !== "visualEncoder"
+          ) {
             sendJson(res, 400, {
               ok: false,
-              error: `target 非法：${target || "(空)"}（只接受 texture / cugan）`,
+              error: `target 非法：${target || "(空)"}（只接受 texture / cugan / animeTagger / visualEncoder）`,
+            });
+            return;
+          }
+
+          if (target === "animeTagger" || target === "visualEncoder") {
+            const r = localInference.startInstall(target);
+            componentsCache.at = 0;
+            if (!r.started) {
+              sendJson(res, 409, { ok: false, reason: r.error ?? "已有下载任务进行中" });
+              return;
+            }
+            sendJson(res, 200, {
+              ok: true,
+              started: true,
+              mode: "stream",
+              message:
+                target === "animeTagger"
+                  ? "已开始下载 Camie Tagger v2 模型与词表（约 789MB），可在面板实时查看进度。"
+                  : "已开始下载 SigLIP 2 视觉向量模型（约 204MB），可在面板实时查看进度。",
             });
             return;
           }
@@ -1223,6 +1308,124 @@ function serveVisionProxy(): Plugin {
   };
 }
 
+const LOCAL_INFER_BODY_LIMIT = 16 * 1024 * 1024;
+
+function readBinaryBody(req: NodeJS.ReadableStream, limit: number): Promise<Uint8Array> {
+  return new Promise((promiseResolve, promiseReject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer | string) => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      total += buf.byteLength;
+      if (total > limit) {
+        promiseReject(new Error("请求体过大"));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on("end", () => {
+      const merged = Buffer.concat(chunks, total);
+      promiseResolve(new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength));
+    });
+    req.on("error", () => promiseReject(new Error("读取请求体失败")));
+  });
+}
+
+function serveLocalInference(): Plugin {
+  return {
+    name: "serve-ystk-local-inference",
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url ?? "").split("?")[0];
+        if (
+          pathname !== "/api/local-models/status" &&
+          pathname !== "/api/local-models/unload" &&
+          pathname !== "/api/tagger/infer" &&
+          pathname !== "/api/visual-embed/infer"
+        ) {
+          return next();
+        }
+
+        if (pathname === "/api/local-models/status") {
+          if (req.method !== "GET") {
+            sendJson(res, 405, { ok: false, error: "仅支持 GET" });
+            return;
+          }
+          sendJson(res, 200, { ok: true, ...localInference.getStatus() });
+          return;
+        }
+
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "仅支持 POST" });
+          return;
+        }
+
+        if (pathname === "/api/local-models/unload") {
+          void (async () => {
+            let target: LocalModelTarget | undefined;
+            try {
+              const body = await readJsonBody(req);
+              if (body.target === "animeTagger" || body.target === "visualEncoder") {
+                target = body.target;
+              }
+            } catch {
+              /* 空 body 表示卸载全部 */
+            }
+            await localInference.unloadModel(target);
+            sendJson(res, 200, { ok: true });
+          })();
+          return;
+        }
+
+        void (async () => {
+          let rgb: Uint8Array;
+          try {
+            rgb = await readBinaryBody(req, LOCAL_INFER_BODY_LIMIT);
+          } catch (err) {
+            sendJson(res, 413, { ok: false, error: (err as Error).message });
+            return;
+          }
+          const h = req.headers;
+          const width = Number(h["x-img-width"] ?? 0);
+          const height = Number(h["x-img-height"] ?? 0);
+          const device: InferenceDevice = h["x-device"] === "cpu" ? "cpu" : "auto";
+          if (!Number.isInteger(width) || !Number.isInteger(height) || width < 32 || height < 32) {
+            sendJson(res, 400, { ok: false, error: "缺少合法的 x-img-width / x-img-height 请求头" });
+            return;
+          }
+
+          try {
+            if (pathname === "/api/tagger/infer") {
+              const charThreshold = Number(h["x-char-threshold"]);
+              const copyThreshold = Number(h["x-copy-threshold"]);
+              const genThreshold = Number(h["x-gen-threshold"]);
+              const genLimit = Number(h["x-gen-limit"]);
+              const result = await localInference.inferAnimeTags(rgb, width, height, {
+                device,
+                charThreshold: Number.isFinite(charThreshold) ? charThreshold : undefined,
+                copyThreshold: Number.isFinite(copyThreshold) ? copyThreshold : undefined,
+                genThreshold: Number.isFinite(genThreshold) ? genThreshold : undefined,
+                genLimit: Number.isFinite(genLimit) ? genLimit : undefined,
+              });
+              sendJson(res, 200, result);
+            } else {
+              const result = await localInference.inferVisualEmbedding(rgb, width, height, {
+                device,
+              });
+              sendJson(res, 200, result);
+            }
+          } catch (err) {
+            sendJson(res, 500, {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        })();
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -1231,6 +1434,7 @@ export default defineConfig({
     serveRevealInFolder(),
     serveLibraryPaths(),
     serveSystemComponents(),
+    serveLocalInference(),
     serveDevLog(),
     serveYstkBackup(),
     serveVisionProxy(),

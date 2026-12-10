@@ -26,6 +26,46 @@ import {
 
 const VIRTUAL_MARGIN = 1200;
 
+/** 视觉逼近正样本图标（14px 线性 SVG，零 emoji） */
+function ThumbUpIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M7 10v12" />
+      <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" />
+    </svg>
+  );
+}
+
+/** 视觉逼近负样本图标（14px 线性 SVG，零 emoji） */
+function ThumbDownIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M17 14V2" />
+      <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
+    </svg>
+  );
+}
+
 /**
  * 缩略图（M3.3 重写）：网格只读缩略图、thumb 存在即显示（不再按格宽×DPR
  * 门槛筛选，见 load 注释）；IntersectionObserver 进场加载、objectURL 卸载
@@ -174,7 +214,11 @@ export function OverviewGrid({
   const toggleSelect = useLibraryStore((s) => s.toggleSelect);
   const enterSelectWith = useLibraryStore((s) => s.enterSelectWith);
   const reanalyzeVisionItem = useLibraryStore((s) => s.reanalyzeVisionItem);
+  const refinePositiveIds = useLibraryStore((s) => s.refinePositiveIds);
+  const toggleRefinePositive = useLibraryStore((s) => s.toggleRefinePositive);
+  const toggleRefineNegative = useLibraryStore((s) => s.toggleRefineNegative);
   const current = useLibraryStore((s) => s.current);
+  const refinePosSet = useMemo(() => new Set(refinePositiveIds), [refinePositiveIds]);
   const navigate = useNavigate();
   const [containerWidth, setContainerWidth] = useState(0);
   const [columnCount, setColumnCount] = useState<number>(computeColumnCount);
@@ -384,11 +428,16 @@ export function OverviewGrid({
     >
       {visible.map(({ item, x, y, w, h }) => {
         const selected = selectedIds.has(item.id);
+        const isRefinePos = refinePosSet.has(item.id);
         const hit = hits?.get(item.id);
         return (
           <div
             key={item.id}
-            className={"lib-cell" + (selected ? " is-selected" : "")}
+            className={
+              "lib-cell" +
+              (selected ? " is-selected" : "") +
+              (isRefinePos ? " is-refine-pos" : "")
+            }
             /* M3.6：格子带条目 id，LibraryPage 的浏览位置还原以"视口顶部那张图"作锚点校正 */
             data-cell-id={item.id}
             style={{ position: "absolute", left: x, top: y, width: w, height: h }}
@@ -424,6 +473,42 @@ export function OverviewGrid({
               temperature={temperature}
               onSwatchPick={onSwatchPick}
             />
+            {/* 视觉逼近快捷胶囊（非多选模式下悬停右上角显示；已标正样本常驻高亮） */}
+            {!selectMode && (
+              <div
+                className={"lib-cell__refine" + (isRefinePos ? " is-pos" : "")}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  className={
+                    "lib-cell__refine-btn lib-cell__refine-btn--pos" +
+                    (isRefinePos ? " is-active" : "")
+                  }
+                  title={isRefinePos ? "取消「更像这张」参考" : "更像这张（加入视觉逼近参考）"}
+                  aria-label={isRefinePos ? "取消更像这张" : "更像这张"}
+                  aria-pressed={isRefinePos}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleRefinePositive(item.id);
+                  }}
+                >
+                  <ThumbUpIcon />
+                </button>
+                <button
+                  type="button"
+                  className="lib-cell__refine-btn lib-cell__refine-btn--neg"
+                  title="不像这张（排除并推离同类）"
+                  aria-label="不像这张"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleRefineNegative(item.id);
+                  }}
+                >
+                  <ThumbDownIcon />
+                </button>
+              </div>
+            )}
             {/* 勾选框仅多选模式渲染（M3.3.1：常态不显示，Ctrl+点击可进入模式） */}
             {selectMode && (
               <button

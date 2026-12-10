@@ -28,9 +28,11 @@
  * errors 只活在本轮内存（刷新即失，不落盘——禁区见任务卡 §5）。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import * as visualStore from "../search/visual/store";
+import { isTaggerPending } from "../tagger/queue";
 import {
   retryVisionFailedIds,
   useLibraryStore,
@@ -86,16 +88,32 @@ export function VisionWidget() {
   const analysis = useLibraryStore((s) => s.analysis);
   const pauseAnalysis = useLibraryStore((s) => s.pauseAnalysis);
   const resumeAnalysis = useLibraryStore((s) => s.resumeAnalysis);
+  const tagger = useLibraryStore((s) => s.tagger);
+  const startTaggerQueue = useLibraryStore((s) => s.startTaggerQueue);
+  const abortTaggerQueue = useLibraryStore((s) => s.abortTaggerQueue);
+  const abortVisualVectors = useLibraryStore((s) => s.abortVisualVectors);
+  const visStatus = useSyncExternalStore(
+    visualStore.subscribeVisualStatus,
+    visualStore.getVisualStatus,
+  );
+  const taggerPendingCount = useMemo(
+    () => items.filter(isTaggerPending).length,
+    [items],
+  );
+  const taggerDoneCount = items.length - taggerPendingCount;
 
   const { running, total, done, failed, cost, errors, blockedReason, tasks, abortReason } =
     vision;
-  /** 图库本地任务（扫描优先）：分析队列在扫描收尾后才启动（store.ts finishScan），
-   *  两者实际不会同时跑，这里只是防御性优先顺序 */
-  const jobKind: "scan" | "analysis" | null = scan.running
+  /** 图库本地任务（扫描优先 → 分析 → 本地角色识别 → 视觉向量提取） */
+  const jobKind: "scan" | "analysis" | "tagger" | "visual" | null = scan.running
     ? "scan"
     : analysis.running
       ? "analysis"
-      : null;
+      : tagger.running
+        ? "tagger"
+        : visStatus.syncing
+          ? "visual"
+          : null;
   /** 任务进度百分比（total 未知时 0，读数照常显示已处理张数） */
   const jobPct =
     jobKind === "scan"
@@ -106,7 +124,15 @@ export function VisionWidget() {
         ? analysis.total > 0
           ? Math.min(100, Math.round((analysis.done / analysis.total) * 100))
           : 0
-        : 0;
+        : jobKind === "tagger"
+          ? tagger.total > 0
+            ? Math.min(100, Math.round((tagger.done / tagger.total) * 100))
+            : 0
+          : jobKind === "visual"
+            ? visStatus.pending > 0
+              ? Math.min(100, Math.round((visStatus.done / visStatus.pending) * 100))
+              : 0
+            : 0;
   /** 收起态 header 短读数（240px 内放得下；全文见 jobDetail） */
   const jobPill =
     jobKind === "scan"
@@ -116,7 +142,11 @@ export function VisionWidget() {
       : jobKind === "analysis"
         ? `${analysis.stage === "thumbs" ? "缩略图" : "分析"} ${analysis.done}/${analysis.total}` +
           (analysis.paused ? " · 已暂停" : "")
-        : "";
+        : jobKind === "tagger"
+          ? `角色识别 ${tagger.done}/${tagger.total} · 零费用`
+          : jobKind === "visual"
+            ? `视觉向量 ${visStatus.done}/${visStatus.pending}`
+            : "";
   /** 展开态全文读数（文案逐字沿用原工具栏读数：速度 / 预计剩余 / 失败数） */
   const jobDetail =
     jobKind === "scan"
@@ -193,7 +223,8 @@ export function VisionWidget() {
       total > 0 ||
       blockedReason !== null ||
       visionPending ||
-      visionBatchRequest !== null);
+      visionBatchRequest !== null ||
+      items.length > 0);
   // 新图库识图确认 / 批量识图确认：自动展开详情（确认按钮在 body 操作区）
   useEffect(() => {
     if (visionPending || visionBatchRequest !== null) setVisionWidgetOpen(true);
@@ -924,6 +955,57 @@ export function VisionWidget() {
                 </div>
               </>
               )}
+            {/* 本地二次元角色小模型快捷条（零云端费用，独立于云端 VLM 识图队列） */}
+            {items.length > 0 && (
+              <div className="lib-vw__tagger">
+                <div className="lib-vw__tagger-info">
+                  <span>
+                    角色识别 {taggerDoneCount}/{items.length}
+                    {tagger.running && tagger.activeEp
+                      ? ` · ${tagger.activeEp.toUpperCase()}`
+                      : ""}
+                  </span>
+                  {tagger.running ? (
+                    <button
+                      type="button"
+                      className="lib-vw__text-btn"
+                      onClick={abortTaggerQueue}
+                    >
+                      中止
+                    </button>
+                  ) : visStatus.syncing ? (
+                    <button
+                      type="button"
+                      className="lib-vw__text-btn"
+                      onClick={abortVisualVectors}
+                    >
+                      中止向量
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="lib-vw__text-btn"
+                      disabled={taggerPendingCount === 0}
+                      title={
+                        taggerPendingCount === 0
+                          ? "全库已完成角色识别"
+                          : "仅运行本地 Camie Tagger v2 补标未识别角色，零 API 费用且不动现有 VLM 描述"
+                      }
+                      onClick={() => void startTaggerQueue()}
+                    >
+                      {taggerPendingCount > 0
+                        ? `补标角色 (${taggerPendingCount})`
+                        : "已全部补标"}
+                    </button>
+                  )}
+                </div>
+                {tagger.running && tagger.currentPath && (
+                  <div className="lib-vw__tagger-sub" title={tagger.currentPath}>
+                    {tagger.currentPath.split("/").pop()}（已命中 {tagger.tagged} 张）
+                  </div>
+                )}
+              </div>
+            )}
             <div className="lib-vw__foot">
               {/* M3.5.3.4：foot 设置入口移除（设置由工具栏齿轮进入），foot 只留「关闭」 */}
               <button

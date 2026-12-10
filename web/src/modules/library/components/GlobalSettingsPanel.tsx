@@ -32,6 +32,19 @@ import {
   type VisionGlobalSettings,
 } from "../vision/settings";
 import * as vectorStore from "../search/vector/store";
+import * as visualStore from "../search/visual/store";
+import {
+  ensureAliasDictLoaded,
+  getAliasDictStats,
+  loadCustomAliases,
+  saveCustomAliases,
+} from "../tagger/aliasDict";
+import { fetchLocalModelStatus, unloadLocalModels } from "../tagger/client";
+import type {
+  CustomAliasEntry,
+  LocalModelStatus,
+  TaggerGlobalSettings,
+} from "../tagger/types";
 
 function SettingsRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -160,16 +173,42 @@ export function LibraryGlobalSettingsPanel() {
     vectorStore.subscribeVectorStatus,
     vectorStore.getVectorStatus,
   );
+  /** 视觉图像向量状态订阅 */
+  const visStatus = useSyncExternalStore(
+    visualStore.subscribeVisualStatus,
+    visualStore.getVisualStatus,
+  );
+  const current = useLibraryStore((s) => s.current);
+  const syncVisualVectors = useLibraryStore((s) => s.syncVisualVectors);
+  const abortVisualVectors = useLibraryStore((s) => s.abortVisualVectors);
+  const [localModels, setLocalModels] = useState<LocalModelStatus | null>(null);
+  const [customAliases, setCustomAliases] = useState<CustomAliasEntry[]>([]);
+  const [dictStats, setDictStats] = useState<{ baseCount: number; customCount: number }>({
+    baseCount: 0,
+    customCount: 0,
+  });
+  const [aliasDraft, setAliasDraft] = useState({
+    tag: "",
+    zh: "",
+    aliases: "",
+    copyright: "",
+  });
   /** 地址/模型文本框 600ms 防抖 timer */
   const ollamaFieldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 挂载即载入全局设置 + 累计成本
+  // 挂载即载入全局设置 + 累计成本 + 本地小模型状态 + 别名词典
   useEffect(() => {
     void (async () => {
       const gs = await loadVisionGlobal();
       const ct = await loadVisionCostTotal();
       setG(gs);
       setCost(ct);
+      const st = await fetchLocalModelStatus();
+      setLocalModels(st);
+      await ensureAliasDictLoaded();
+      const ca = await loadCustomAliases();
+      setCustomAliases(ca);
+      setDictStats(getAliasDictStats());
     })();
   }, []);
 
@@ -750,6 +789,345 @@ export function LibraryGlobalSettingsPanel() {
             </div>
           )}
         </>
+      )}
+      {g && (
+        <div className="lib-settings__section-block">
+          <div className="lib-settings__subhead">本地二次元角色识别与视觉向量</div>
+          <SettingsRow label="本地模型状态">
+            <div className="lib-settings__tagger-status">
+              <span
+                className={
+                  "lib-settings__dot" +
+                  (localModels?.animeTagger.installed ? " is-ok" : " is-off")
+                }
+              />
+              <span>
+                角色识别：
+                {localModels?.animeTagger.installed
+                  ? `已就绪${localModels.animeTagger.activeEp ? `（${localModels.animeTagger.activeEp.toUpperCase()}）` : ""}`
+                  : "未安装（请在「通用 → 模块组件」安装）"}
+              </span>
+              <span
+                className={
+                  "lib-settings__dot" +
+                  (localModels?.visualEncoder.installed ? " is-ok" : " is-off")
+                }
+              />
+              <span>
+                视觉向量：
+                {localModels?.visualEncoder.installed
+                  ? `已就绪${visStatus.total > 0 ? ` · ${visStatus.embedded}/${visStatus.total}` : ""}`
+                  : "未安装"}
+              </span>
+              <button
+                type="button"
+                className="lib-settings__mini-btn"
+                onClick={() => void fetchLocalModelStatus().then(setLocalModels)}
+              >
+                刷新
+              </button>
+              {(localModels?.animeTagger.loaded || localModels?.visualEncoder.loaded) && (
+                <button
+                  type="button"
+                  className="lib-settings__mini-btn"
+                  title="卸载已常驻内存/显存的 ONNX 模型"
+                  onClick={() =>
+                    void unloadLocalModels().then(() =>
+                      fetchLocalModelStatus().then(setLocalModels),
+                    )
+                  }
+                >
+                  释放显存
+                </button>
+              )}
+            </div>
+          </SettingsRow>
+          <SettingsRow label="启用角色识别">
+            <label className="lib-settings__check">
+              <input
+                type="checkbox"
+                checked={g.tagger.enabled}
+                onChange={(e) => {
+                  const next: TaggerGlobalSettings = {
+                    ...g.tagger,
+                    enabled: e.target.checked,
+                  };
+                  patchGlobal({ tagger: next });
+                }}
+              />
+              <span>开启本地 Camie Tagger v2 角色/作品识别（零云端费用）</span>
+            </label>
+          </SettingsRow>
+          <SettingsRow label="VLM 先验注入">
+            <label className="lib-settings__check">
+              <input
+                type="checkbox"
+                checked={g.tagger.injectVlmPrior}
+                disabled={!g.tagger.enabled}
+                onChange={(e) => {
+                  const next: TaggerGlobalSettings = {
+                    ...g.tagger,
+                    injectVlmPrior: e.target.checked,
+                  };
+                  patchGlobal({ tagger: next });
+                }}
+              />
+              <span>新图走云端识图前先本地认出角色并作为先验提示喂给 VLM</span>
+            </label>
+          </SettingsRow>
+          <SettingsRow label="推理设备">
+            <select
+              className="lib-settings__select"
+              value={g.tagger.device}
+              onChange={(e) => {
+                const device = e.target.value === "cpu" ? "cpu" : "auto";
+                patchGlobal({ tagger: { ...g.tagger, device } });
+              }}
+            >
+              <option value="auto">自动（DirectML GPU 优先，失败回退 CPU）</option>
+              <option value="cpu">仅 CPU（显卡驱动异常时使用）</option>
+            </select>
+          </SettingsRow>
+          <SettingsRow label="置信度门槛">
+            <div className="lib-settings__prices">
+              <label className="lib-settings__price">
+                <span>角色 ({g.tagger.charThreshold.toFixed(2)})</span>
+                <input
+                  className="lib-settings__input"
+                  type="number"
+                  step={0.05}
+                  min={0.15}
+                  max={0.95}
+                  value={g.tagger.charThreshold}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (!Number.isFinite(v)) return;
+                    patchGlobal({
+                      tagger: {
+                        ...g.tagger,
+                        charThreshold: Math.min(0.95, Math.max(0.15, v)),
+                      },
+                    });
+                  }}
+                />
+              </label>
+              <label className="lib-settings__price">
+                <span>作品 ({g.tagger.copyThreshold.toFixed(2)})</span>
+                <input
+                  className="lib-settings__input"
+                  type="number"
+                  step={0.05}
+                  min={0.15}
+                  max={0.95}
+                  value={g.tagger.copyThreshold}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (!Number.isFinite(v)) return;
+                    patchGlobal({
+                      tagger: {
+                        ...g.tagger,
+                        copyThreshold: Math.min(0.95, Math.max(0.15, v)),
+                      },
+                    });
+                  }}
+                />
+              </label>
+            </div>
+          </SettingsRow>
+          <SettingsRow label="二次元特征词">
+            <div className="lib-settings__stack">
+              <label className="lib-settings__check">
+                <input
+                  type="checkbox"
+                  checked={g.tagger.includeGeneralTags}
+                  onChange={(e) =>
+                    patchGlobal({
+                      tagger: { ...g.tagger, includeGeneralTags: e.target.checked },
+                    })
+                  }
+                />
+                <span>同时补充精选中文二次元特征词（如双马尾/异色瞳/哥特裙，默认关闭）</span>
+              </label>
+              {g.tagger.includeGeneralTags && (
+                <div className="lib-settings__prices">
+                  <label className="lib-settings__price">
+                    <span>特征词门槛</span>
+                    <input
+                      className="lib-settings__input"
+                      type="number"
+                      step={0.05}
+                      min={0.3}
+                      max={0.95}
+                      value={g.tagger.generalThreshold}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v)) return;
+                        patchGlobal({
+                          tagger: {
+                            ...g.tagger,
+                            generalThreshold: Math.min(0.95, Math.max(0.3, v)),
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                  <label className="lib-settings__price">
+                    <span>每图上限</span>
+                    <input
+                      className="lib-settings__input"
+                      type="number"
+                      step={1}
+                      min={1}
+                      max={15}
+                      value={g.tagger.generalLimit}
+                      onChange={(e) => {
+                        const v = Math.round(Number(e.target.value));
+                        if (!Number.isFinite(v)) return;
+                        patchGlobal({
+                          tagger: {
+                            ...g.tagger,
+                            generalLimit: Math.min(15, Math.max(1, v)),
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          </SettingsRow>
+          <SettingsRow label="视觉向量联动">
+            <div className="lib-settings__stack">
+              <label className="lib-settings__check">
+                <input
+                  type="checkbox"
+                  checked={g.tagger.syncVisualOnTag}
+                  onChange={(e) =>
+                    patchGlobal({
+                      tagger: { ...g.tagger, syncVisualOnTag: e.target.checked },
+                    })
+                  }
+                />
+                <span>批量识别角色时顺手提取 SigLIP 2 视觉图像向量</span>
+              </label>
+              {current && localModels?.visualEncoder.installed && (
+                <div className="lib-settings__tagger-ops">
+                  <span className="lib-settings__hint">
+                    当前库「{current.name}」已提取 {visStatus.embedded}/{visStatus.total} 张
+                  </span>
+                  {visStatus.syncing ? (
+                    <button
+                      type="button"
+                      className="lib-settings__mini-btn"
+                      onClick={abortVisualVectors}
+                    >
+                      中止提取 ({visStatus.done}/{visStatus.pending})
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="lib-settings__mini-btn"
+                      onClick={() => void syncVisualVectors()}
+                    >
+                      增量提取视觉向量
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </SettingsRow>
+          <SettingsRow label="自定义别名表">
+            <div className="lib-settings__stack">
+              <span className="lib-settings__hint">
+                已载入内置中英词表 {dictStats.baseCount.toLocaleString()} 条，自定义 {customAliases.length} 条（自定义优先；搜索别名可双向命中）
+              </span>
+              <div className="lib-settings__alias-form">
+                <input
+                  className="lib-settings__input"
+                  placeholder="英文 tag（可留空，如 furina_(genshin_impact)）"
+                  value={aliasDraft.tag}
+                  onChange={(e) => setAliasDraft((d) => ({ ...d, tag: e.target.value }))}
+                />
+                <input
+                  className="lib-settings__input"
+                  placeholder="中文名（必填，如 芙宁娜）"
+                  value={aliasDraft.zh}
+                  onChange={(e) => setAliasDraft((d) => ({ ...d, zh: e.target.value }))}
+                />
+                <input
+                  className="lib-settings__input"
+                  placeholder="别名（逗号分隔，如 芙芙,水神）"
+                  value={aliasDraft.aliases}
+                  onChange={(e) => setAliasDraft((d) => ({ ...d, aliases: e.target.value }))}
+                />
+                <input
+                  className="lib-settings__input"
+                  placeholder="所属作品（可选，如 原神）"
+                  value={aliasDraft.copyright}
+                  onChange={(e) => setAliasDraft((d) => ({ ...d, copyright: e.target.value }))}
+                />
+                <button
+                  type="button"
+                  className="lib-settings__mini-btn"
+                  disabled={!aliasDraft.zh.trim()}
+                  onClick={() => {
+                    const zh = aliasDraft.zh.trim();
+                    if (!zh) return;
+                    const next: CustomAliasEntry[] = [
+                      ...customAliases.filter(
+                        (x) => x.tag !== (aliasDraft.tag.trim() || zh).toLowerCase(),
+                      ),
+                      {
+                        tag: (aliasDraft.tag.trim() || zh).toLowerCase().replace(/\s+/g, "_"),
+                        zh,
+                        aliases: aliasDraft.aliases
+                          .split(/[,，、/\s]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                        copyright: aliasDraft.copyright.trim() || undefined,
+                        cat: "character",
+                      },
+                    ];
+                    void saveCustomAliases(next).then(() => {
+                      setCustomAliases(next);
+                      setDictStats(getAliasDictStats());
+                      setAliasDraft({ tag: "", zh: "", aliases: "", copyright: "" });
+                    });
+                  }}
+                >
+                  添加
+                </button>
+              </div>
+              {customAliases.length > 0 && (
+                <ul className="lib-settings__alias-list">
+                  {customAliases.map((entry) => (
+                    <li key={entry.tag} className="lib-settings__alias-item">
+                      <span>
+                        <strong>{entry.zh}</strong>
+                        {entry.copyright ? ` · ${entry.copyright}` : ""}
+                        {entry.aliases.length > 0 ? `（${entry.aliases.join(" / ")}）` : ""}
+                        <em className="lib-settings__alias-tag">{entry.tag}</em>
+                      </span>
+                      <button
+                        type="button"
+                        className="lib-settings__mini-btn"
+                        onClick={() => {
+                          const next = customAliases.filter((x) => x.tag !== entry.tag);
+                          void saveCustomAliases(next).then(() => {
+                            setCustomAliases(next);
+                            setDictStats(getAliasDictStats());
+                          });
+                        }}
+                      >
+                        删除
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </SettingsRow>
+        </div>
       )}
       {providerDialog && (
         <AddProviderDialog

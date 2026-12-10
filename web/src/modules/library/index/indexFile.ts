@@ -65,10 +65,10 @@ export interface LibraryMeta {
   settings: LibrarySettings;
 }
 
-/** 自动/手动 tag（M3.3 起写回；本卡恒 []） */
+/** 自动/手动/本地小模型 tag（M3.3 起写回；tagger 专用于二次元角色小模型，与 VLM auto 隔离） */
 export interface LibraryTag {
   text: string;
-  source: "manual" | "auto";
+  source: "manual" | "auto" | "tagger";
   confidence?: number;
 }
 
@@ -101,6 +101,10 @@ export interface LibraryIndexItem {
   visionAt?: number | null;
   /** M3.5 识图版本：0/undefined = 未跑，≥1 = 成功版本，-1 = 跳过标记（语义对齐 pipelineVersion） */
   visionVersion?: number;
+  /** 本地二次元角色小模型：完成时间 ms；undefined/null = 未识别 */
+  taggerAt?: number | null;
+  /** 本地二次元角色小模型版本：0/undefined = 未跑，≥1 = 成功版本，-1 = 跳过标记 */
+  taggerVersion?: number;
   thumb: string | null;
 }
 

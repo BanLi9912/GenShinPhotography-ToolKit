@@ -66,6 +66,12 @@ export function CrossResults({
   const tagMode = useLibraryStore((s) => s.tagMode);
   const toneFilter = useLibraryStore((s) => s.toneFilter);
   const warmthFilter = useLibraryStore((s) => s.warmthFilter);
+  const shotFilter = useLibraryStore((s) => s.shotFilter);
+  const angleFilter = useLibraryStore((s) => s.angleFilter);
+  const compositionFilter = useLibraryStore((s) => s.compositionFilter);
+  const aspectFilter = useLibraryStore((s) => s.aspectFilter);
+  const characterFilter = useLibraryStore((s) => s.characterFilter);
+  const copyrightFilter = useLibraryStore((s) => s.copyrightFilter);
   const colorFilter = useLibraryStore((s) => s.colorFilter);
   const folderScope = useLibraryStore((s) => s.folderScope);
   const starredOnly = useLibraryStore((s) => s.starredOnly);
@@ -84,6 +90,12 @@ export function CrossResults({
       tagMode,
       toneFilter,
       warmthFilter,
+      shotFilter,
+      angleFilter,
+      compositionFilter,
+      aspectFilter,
+      characterFilter,
+      copyrightFilter,
       colorFilter,
       folderScope,
       starredOnly,
@@ -95,6 +107,12 @@ export function CrossResults({
       tagMode,
       toneFilter,
       warmthFilter,
+      shotFilter,
+      angleFilter,
+      compositionFilter,
+      aspectFilter,
+      characterFilter,
+      copyrightFilter,
       colorFilter,
       folderScope,
       starredOnly,
@@ -105,6 +123,12 @@ export function CrossResults({
     activeTags.length > 0 ||
     toneFilter.length > 0 ||
     warmthFilter.length > 0 ||
+    shotFilter.length > 0 ||
+    angleFilter.length > 0 ||
+    compositionFilter.length > 0 ||
+    aspectFilter.length > 0 ||
+    characterFilter.length > 0 ||
+    copyrightFilter.length > 0 ||
     (colorFilter != null &&
       (colorFilter.row.colors.length > 0 ||
         colorFilter.hi.colors.length > 0 ||

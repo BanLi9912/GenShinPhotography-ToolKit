@@ -112,7 +112,7 @@ function topKScore(
 
 /* ---- 目标解析结果（循环外算一次，循环内只解析候选） ---- */
 
-interface SimilarTarget {
+export interface SimilarTarget {
   lab: LabColor[] | null;
   tags: Set<string> | null; // null = 无 tag（缺席）
   phash: string | null;
@@ -125,7 +125,7 @@ interface SimilarTarget {
   contentType: string | null;
 }
 
-function parseTarget(item: LibraryIndexItem): SimilarTarget {
+export function prepareSimilarTarget(item: LibraryIndexItem): SimilarTarget {
   return {
     lab: paletteToLab(item.colors),
     tags: item.tags.length > 0 ? new Set(item.tags.map((t) => t.text)) : null,
@@ -216,6 +216,90 @@ function signalsOf(t: SimilarTarget, c: LibraryIndexItem): Signal[] {
 }
 
 /**
+ * 单对多信号相似度（已解析目标版，供视觉逼近循环内零重复解析复用）：
+ * 复用既有 10 路加权口径，返回加权均分与贡献最高的维度标签。
+ */
+export function pairSimilarityParsed(
+  target: SimilarTarget,
+  candidate: LibraryIndexItem,
+): { score: number; topReason: string | null } {
+  const sigs = signalsOf(target, candidate);
+  if (sigs.length === 0) return { score: 0, topReason: null };
+  let sum = 0;
+  let wsum = 0;
+  let bestContrib = -1;
+  let topReason: string | null = null;
+  for (const s of sigs) {
+    const contrib = s.weight * s.score;
+    sum += contrib;
+    wsum += s.weight;
+    if (contrib > bestContrib && s.score > 0) {
+      bestContrib = contrib;
+      topReason = s.label;
+    }
+  }
+  return { score: wsum > 0 ? sum / wsum : 0, topReason };
+}
+
+/**
+ * 单对多信号相似度（便捷封装，复用既有 10 路加权口径），
+ * 供无向量时的多轮视觉逼近兜底与测试调用，杜绝逻辑复制。
+ */
+export function pairSimilarity(
+  target: LibraryIndexItem,
+  candidate: LibraryIndexItem,
+): { score: number; topReason: string | null } {
+  return pairSimilarityParsed(prepareSimilarTarget(target), candidate);
+}
+
+/**
+ * 轻量视觉辅分（色彩 3 / 影调 1 / 视角 1 / 构图 1 / 景别 1）：
+ * 供中心化向量 Rocchio 逼近时按 0.20 权重混入，补足文本嵌入对纯视觉构图与色彩的盲区。
+ */
+export function visualAuxSimilarityParsed(
+  target: SimilarTarget,
+  candidate: LibraryIndexItem,
+): { score: number; topReason: string | null } {
+  let sum = 0;
+  let wsum = 0;
+  let bestContrib = -1;
+  let topReason: string | null = null;
+
+  const push = (label: string, weight: number, score: number) => {
+    const contrib = weight * score;
+    sum += contrib;
+    wsum += weight;
+    if (contrib > bestContrib && score > 0.15) {
+      bestContrib = contrib;
+      topReason = label;
+    }
+  };
+
+  if (target.lab) {
+    const clab = paletteToLab(candidate.colors);
+    if (clab) push("色彩", 3, paletteScore(target.lab, clab));
+  }
+  if (target.tone !== null) {
+    const ct = candidate.tone != null ? TONE_LEVEL[candidate.tone] : undefined;
+    if (ct !== undefined) push("影调", 1, 1 - Math.abs(target.tone - ct) / 2);
+  }
+  if (target.angle) {
+    const ca = topKField(candidate, "angle");
+    if (ca) push("视角", 1, topKScore(target.angle, ca));
+  }
+  if (target.composition) {
+    const cc = topKField(candidate, "composition");
+    if (cc) push("构图", 1, topKScore(target.composition, cc));
+  }
+  if (target.shot) {
+    const cs = topKField(candidate, "shot");
+    if (cs) push("景别", 1, topKScore(target.shot, cs));
+  }
+
+  return { score: wsum > 0 ? sum / wsum : 0, topReason };
+}
+
+/**
  * 多信号加权相似图（参数化内核）：无硬阈值一票否决；只统计两侧都有数据
  * 的信号；S = Σw·s/Σw，S < floor 剔除；按 S 降序、平分按 mtime 降序；取前 limit。
  */
@@ -225,7 +309,7 @@ export function findSimilarWith(
   floor: number,
   limit: number,
 ): SimilarResult[] {
-  const t = parseTarget(target);
+  const t = prepareSimilarTarget(target);
   const out: SimilarResult[] = [];
 
   for (const c of items) {

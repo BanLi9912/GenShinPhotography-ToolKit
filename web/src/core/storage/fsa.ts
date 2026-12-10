@@ -99,10 +99,21 @@ export async function ensurePermission(
   request: boolean,
 ): Promise<PermissionState> {
   if (typeof handle.queryPermission !== "function") return "granted";
-  const state = await handle.queryPermission({ mode: "readwrite" });
-  if (state === "granted" || !request) return state;
-  if (typeof handle.requestPermission !== "function") return state;
-  return handle.requestPermission({ mode: "readwrite" });
+  // query/request 都可能抛：接口被浏览器策略禁用、句柄失效（目录被删/换盘），
+  // 以及最常见的一种——调用发生在**没有用户手势**的时刻（页面挂载时自动打开图库），
+  // Chrome 会抛 SecurityError("Must be handling a user gesture to show a permission request")。
+  // 抛出去会打断整条启动链（store 的 phase 停在 idle → 页面变成 0 张空壳），
+  // 故这里一律降级成 PermissionState 返回，由调用方按「未授权」走重新授权流程。
+  let state: PermissionState = "prompt";
+  try {
+    state = await handle.queryPermission({ mode: "readwrite" });
+    if (state === "granted" || !request) return state;
+    if (typeof handle.requestPermission !== "function") return state;
+    return await handle.requestPermission({ mode: "readwrite" });
+  } catch (err) {
+    console.warn("[fsa] 文件夹权限查询/申请失败，按未授权处理", state, err);
+    return state;
+  }
 }
 
 /** 读 JSON 的三种结局：missing = 文件不存在；ok = 读到并解析成功；error = 其余一切失败 */
