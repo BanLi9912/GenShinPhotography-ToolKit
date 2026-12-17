@@ -45,6 +45,7 @@ import type {
   LocalModelStatus,
   TaggerGlobalSettings,
 } from "../tagger/types";
+import "./LibraryM3Expressive.css";
 
 function SettingsRow({ label, children }: { label: string; children: ReactNode }) {
   return (

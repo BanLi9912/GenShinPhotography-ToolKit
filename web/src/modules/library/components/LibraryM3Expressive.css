@@ -1,0 +1,2403 @@
+/* ============================================================================
+ * M3 参考图库 · Material 3 Expressive 视觉重构层（冷静蓝/靛青 + 半透磨砂外壳 + 实色圆角分组卡）
+ *
+ * 设计要点：
+ * 1. 外层容器（浮窗 / 侧栏 / 详情大卡 / 模态框）：半透磨砂外壳（--m3-shell + --glass-blur）
+ * 2. 内部内容分组：独立实色圆角卡（--m3-surface + 16px 圆角 + 柔和描边与微阴影）
+ * 3. 控件语汇：凹槽轨道 + 抬起胶囊分段器、Tonal 色调按钮、描边+淡底选中胶囊、
+ *    药丸开关、粗轨+竖柄 Expressive 滑杆、清晰的标题/副标题字阶
+ * 4. 全量走 tokens.css CSS 变量，零硬编码色值，浅色/深色双主题一致
+ * ========================================================================== */
+
+/* ---- 0. 通用 M3 Expressive 原语 ---- */
+
+.lib-m3-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 14px 16px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--m3-rim), var(--m3-shadow-card);
+}
+
+.lib-m3-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 22px;
+}
+
+.lib-m3-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-1);
+  letter-spacing: 0.01em;
+}
+
+.lib-m3-card__title::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.lib-m3-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lib-m3-badge--neutral {
+  background: var(--badge-neutral-bg);
+  color: var(--badge-neutral-fg);
+}
+
+.lib-m3-badge--success {
+  background: var(--success-soft);
+  color: var(--on-success-soft);
+}
+
+.lib-m3-badge--warning {
+  background: var(--warning-soft);
+  color: var(--on-warning-soft);
+}
+
+.lib-m3-badge--danger {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+
+.lib-m3-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+
+.lib-m3-panel-head__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lib-m3-panel-head__title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-1);
+  letter-spacing: -0.01em;
+}
+
+.lib-m3-panel-head__sub {
+  font-size: var(--text-xs);
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+.lib-m3-icon-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-m3-icon-close:hover {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-m3-icon-close:active {
+  transform: scale(0.93);
+}
+
+/* M3 Expressive 五意图胶囊按钮（无灰描边，纯色块明度与饱和度确立层级） */
+.lib-m3-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-m3-btn:hover:not(:disabled) {
+  background: var(--btn-subtle-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-m3-btn:active:not(:disabled) {
+  background: var(--btn-subtle-pressed);
+  transform: scale(0.97);
+}
+
+.lib-m3-btn:disabled {
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.lib-m3-btn--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
+.lib-m3-btn--primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-fg);
+}
+
+.lib-m3-btn--primary:active:not(:disabled) {
+  background: var(--btn-primary-pressed);
+}
+
+.lib-m3-btn--tonal {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-m3-btn--tonal:hover:not(:disabled) {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-m3-btn--tonal:active:not(:disabled) {
+  background: var(--btn-tonal-pressed);
+}
+
+.lib-m3-btn--ghost {
+  background: transparent;
+  color: var(--btn-ghost-fg);
+}
+
+.lib-m3-btn--ghost:hover:not(:disabled) {
+  background: var(--btn-ghost-hover-bg);
+  color: var(--btn-ghost-fg);
+}
+
+.lib-m3-btn--danger {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+}
+
+.lib-m3-btn--danger:hover:not(:disabled) {
+  background: var(--btn-danger-hover);
+  color: var(--btn-danger-fg);
+}
+
+.lib-m3-btn--danger:active:not(:disabled) {
+  background: var(--btn-danger-pressed);
+}
+
+/* ---- 1. 一级界面：顶部悬浮搜索工具栏（保留结构，升级 M3 Expressive 精致质感） ---- */
+
+.lib-toolbar {
+  gap: var(--space-3);
+  padding: 10px 16px;
+  background-color: var(--m3-shell);
+  background-image: var(--m3-shell-glow);
+  border: 1px solid var(--m3-border);
+  border-radius: 22px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+}
+
+.lib-toolbar__row {
+  gap: var(--space-3);
+}
+
+.lib-toolbar__name {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.lib-toolbar__count {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 工具栏按钮与下拉：无描边 M3 Expressive 统一靛钴色相胶囊 */
+.lib-toolbar__btn,
+.lib-toolbar__select {
+  min-height: 33px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: none;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-toolbar__btn:hover:not(:disabled),
+.lib-toolbar__select:hover:not(:disabled) {
+  background: var(--btn-subtle-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-toolbar__btn:active:not(:disabled) {
+  background: var(--btn-subtle-pressed);
+  transform: scale(0.97);
+}
+
+.lib-toolbar__btn:disabled {
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
+  opacity: 1;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.lib-toolbar__btn--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.lib-toolbar__btn--primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-fg);
+}
+
+.lib-toolbar__btn--primary:active:not(:disabled) {
+  background: var(--btn-primary-pressed);
+}
+
+.lib-toolbar__btn--tonal {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.lib-toolbar__btn--tonal:hover:not(:disabled) {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-toolbar__btn--tonal:active:not(:disabled) {
+  background: var(--btn-tonal-pressed);
+}
+
+.lib-toolbar__btn--ghost {
+  background: transparent;
+  color: var(--btn-ghost-fg);
+  box-shadow: none;
+}
+
+.lib-toolbar__btn--ghost:hover:not(:disabled) {
+  background: var(--btn-ghost-hover-bg);
+  color: var(--btn-ghost-fg);
+}
+
+.lib-toolbar__btn--danger {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+  box-shadow: none;
+}
+
+.lib-toolbar__btn--danger:hover:not(:disabled) {
+  background: var(--btn-danger-hover);
+  color: var(--btn-danger-fg);
+}
+
+.lib-toolbar__btn--gear {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-ghost-fg);
+}
+
+.lib-toolbar__btn--gear:hover:not(:disabled) {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-toolbar__btn--gear.is-active {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-toolbar__select {
+  background: var(--btn-subtle-bg);
+  padding-right: 26px;
+}
+
+.lib-toolbar__select option,
+.lib-settings__select option {
+  background: var(--m3-surface);
+  color: var(--text-1);
+}
+
+/* 搜索框（明显下凹的柔和搜索槽，与周边抬起按钮拉开触感层次） */
+.lib-search__input {
+  min-height: 34px;
+  padding: 0 32px 0 14px;
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+  color: var(--text-1);
+  font-size: var(--text-sm);
+  box-shadow: var(--m3-inset);
+  transition:
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.lib-search__input:focus {
+  outline: none;
+  background: var(--m3-surface-raised);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+.lib-search__clear {
+  right: 5px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+/* 标星按钮：无描边圆形图标按钮，激活时亮起与 Beta 徽章同系的暖琥珀 Tonal 圆底 */
+.lib-search__star {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-ghost-fg);
+  box-shadow: none;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-search__star:hover {
+  background: var(--star-soft);
+  color: var(--star);
+}
+
+.lib-search__star:active {
+  transform: scale(0.93);
+}
+
+.lib-search__star.is-active {
+  background: var(--star-soft);
+  color: var(--star);
+  box-shadow: none;
+}
+
+/* M3 Expressive 温度滑杆（下凹圆角轨道 + 竖条指示柄 + 青绿/钴蓝档位徽章） */
+.lib-search__temp {
+  gap: 8px;
+  padding: 0 4px 0 10px;
+  min-height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+  border: 1px solid var(--m3-border);
+  box-shadow: var(--m3-inset);
+}
+
+.lib-search__temp input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 84px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-alt);
+  border: 1px solid var(--m3-border);
+  cursor: pointer;
+}
+
+.lib-search__temp input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 5px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: none;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: transform var(--motion-fast);
+}
+
+.lib-search__temp input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scaleY(1.12);
+}
+
+.lib-search__temp input[type="range"]::-moz-range-thumb {
+  width: 5px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: none;
+}
+
+.lib-search__temp-label {
+  min-height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-weight: 600;
+}
+
+.lib-search__temp-label:hover {
+  background: var(--accent-soft-hover);
+  color: var(--on-accent-soft);
+}
+
+.lib-search__folder-chip {
+  padding: 0 4px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--m3-border));
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-weight: 600;
+}
+
+.lib-search__suggest {
+  padding: 6px;
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: 16px;
+  box-shadow: var(--m3-shadow-float);
+}
+
+.lib-search__suggest-item {
+  padding: 7px 12px;
+  border-radius: 10px;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.lib-search__suggest-item.is-active,
+.lib-search__suggest-item:hover {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+/* RefineBar 检索联想条 */
+.lib-refine {
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: 20px;
+  box-shadow: var(--m3-shadow-float);
+}
+
+/* ---- 2. 核心革新：左侧整合侧栏（文件夹 + 识图与任务状态，Obsidian Prism 风格） ---- */
+
+.lib-folderdrawer__grip.is-busy .lib-folderdrawer__grip-track {
+  opacity: 1;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* 收起态左下角实时任务微胶囊（有任务跑动/待确认/失败时显露，点击直达「识图」页签） */
+.lib-sidebar__mini-status {
+  position: fixed;
+  left: 16px;
+  bottom: 18px;
+  z-index: 23;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  height: 36px;
+  padding: 0 14px;
+  overflow: hidden;
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--m3-shadow-float);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast),
+    border-color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.lib-sidebar__mini-status:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.lib-sidebar__mini-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-sidebar__mini-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 2px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+  overflow: hidden;
+}
+
+.lib-sidebar__mini-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--motion-fast);
+}
+
+/* 整合侧栏外壳（左图标轨 + 右分组卡片区 + 顶部柔和冷光） */
+.lib-folderdrawer.lib-sidebar {
+  display: flex;
+  flex-direction: row;
+  gap: 0;
+  width: 392px;
+  max-width: calc(100vw - 24px);
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--m3-shell);
+  background-image: var(--m3-shell-glow);
+  border-right: 1px solid var(--m3-border);
+  border-radius: 0 24px 24px 0;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+}
+
+/* 左侧图标轨（明显下凹一档，与右侧主内容区形成层次对照） */
+.lib-sidebar__rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  width: 56px;
+  padding: 14px 8px;
+  background: color-mix(in srgb, var(--m3-surface-sunken) 78%, transparent);
+  border-right: 1px solid var(--m3-border);
+}
+
+.lib-sidebar__rail-group,
+.lib-sidebar__rail-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.lib-sidebar__rail-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-sidebar__rail-btn:hover {
+  background: var(--m3-surface);
+  color: var(--text-1);
+}
+
+.lib-sidebar__rail-btn.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--on-accent-soft);
+  box-shadow: var(--m3-rim), var(--m3-shadow-pill);
+}
+
+.lib-sidebar__rail-btn[aria-label="任务与识图"].is-active {
+  background: var(--iris-soft);
+  border-color: color-mix(in srgb, var(--iris) 45%, transparent);
+  color: var(--on-iris-soft);
+}
+
+/* 激活态左缘竖向指示胶囊（文件夹钴蓝 / 识图靛紫） */
+.lib-sidebar__rail-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: var(--accent);
+}
+
+.lib-sidebar__rail-btn[aria-label="任务与识图"].is-active::before {
+  background: var(--iris);
+}
+
+.lib-sidebar__rail-btn--util {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.lib-sidebar__rail-btn--util.is-pinned {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* 图标轨实时状态小圆点 */
+.lib-sidebar__rail-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--m3-surface);
+  background: var(--accent);
+}
+
+.lib-sidebar__rail-dot.is-running {
+  background: var(--accent);
+  animation: lib-vw-pulse 1.2s infinite;
+}
+
+.lib-sidebar__rail-dot.is-pending {
+  background: var(--warning);
+}
+
+.lib-sidebar__rail-dot.is-error {
+  background: var(--danger);
+}
+
+.lib-sidebar__rail-dot.is-ok {
+  background: var(--success);
+}
+
+/* 右侧主内容列 */
+.lib-sidebar__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 14px 14px;
+  gap: 12px;
+}
+
+.lib-sidebar__head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.lib-sidebar__head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lib-sidebar__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-1);
+  letter-spacing: -0.015em;
+}
+
+.lib-sidebar__sub {
+  font-size: var(--text-xs);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 侧栏顶部分段切换器（凹槽轨道 + 纯白抬起胶囊，参考 Appearance 图） */
+.lib-sidebar__seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+}
+
+.lib-sidebar__seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.lib-sidebar__seg button:hover:not(.is-active) {
+  color: var(--text-1);
+}
+
+.lib-sidebar__seg button.is-active {
+  background: var(--m3-surface-raised);
+  color: var(--text-1);
+  box-shadow: var(--m3-shadow-pill);
+}
+
+.lib-sidebar__tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.lib-sidebar__tab-dot.is-running {
+  animation: lib-vw-pulse 1.2s infinite;
+}
+
+.lib-sidebar__tab-dot.is-pending {
+  background: var(--warning);
+}
+
+.lib-sidebar__tab-dot.is-error {
+  background: var(--danger);
+}
+
+.lib-sidebar__content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  overscroll-behavior: contain;
+}
+
+/* 文件夹树卡片（尽可能占满侧栏高度） */
+.lib-sidebar__tree-card {
+  flex: 1 1 auto;
+  min-height: 200px;
+  overflow: hidden;
+  padding: 12px 12px 10px;
+}
+
+/* 底部紧凑操作条（与上方卡片保持独立层次，按钮清晰可辨） */
+.lib-sidebar__actions-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: 14px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-card);
+}
+
+.lib-folderdrawer__body {
+  gap: 3px;
+  padding-right: 2px;
+}
+
+.lib-folderdrawer__caret {
+  width: 22px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text-3);
+  transition:
+    transform var(--motion-fast),
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.lib-folderdrawer__caret.is-open svg {
+  transform: rotate(90deg);
+}
+
+.lib-folderdrawer__caret svg {
+  transition: transform var(--motion-fast);
+}
+
+.lib-folderdrawer__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.lib-folderdrawer__row-icon {
+  flex: none;
+  color: var(--accent);
+  opacity: 0.72;
+}
+
+.lib-folderdrawer__row-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-folderdrawer__row-count {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 10px;
+  background: var(--badge-neutral-bg);
+  color: var(--badge-neutral-fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lib-folderdrawer__name:hover {
+  background: var(--btn-subtle-bg);
+  border-color: transparent;
+  color: var(--text-1);
+}
+
+/* 激活目录行：无描边 M3 Expressive Tonal 胶囊 */
+.lib-folderdrawer__name.is-active {
+  background: var(--btn-tonal-bg);
+  border-color: transparent;
+  color: var(--btn-tonal-fg);
+  font-weight: 600;
+}
+
+.lib-folderdrawer__name.is-active .lib-folderdrawer__row-icon {
+  opacity: 1;
+  color: var(--btn-tonal-fg);
+}
+
+.lib-folderdrawer__name.is-active .lib-folderdrawer__row-count {
+  background: var(--badge-neutral-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-folderdrawer__actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lib-folderdrawer__clear,
+.lib-folderdrawer__split {
+  flex: 1 1 auto;
+  min-height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-folderdrawer__clear {
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+}
+
+.lib-folderdrawer__clear:hover {
+  background: var(--btn-subtle-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-folderdrawer__split:hover:not(:disabled) {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-folderdrawer__split:active:not(:disabled),
+.lib-folderdrawer__clear:active {
+  transform: scale(0.97);
+}
+
+.lib-folderdrawer__split:disabled {
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+/* ---- 3. 嵌入式识图与任务视图（原右下角小窗，现整合进左侧栏「识图」页签） ---- */
+
+.lib-vw.is-embedded {
+  position: static;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 100%;
+  overflow: visible;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-vw.is-embedded .lib-vw__head {
+  height: auto;
+  padding: 0;
+  cursor: default;
+  gap: 8px;
+}
+
+.lib-vw.is-embedded .lib-vw__text {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.lib-vw.is-embedded .lib-vw__bar {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+  box-shadow: var(--m3-inset);
+  overflow: hidden;
+}
+
+.lib-vw.is-embedded .lib-vw__bar > span {
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--accent) 0%, var(--iris) 100%);
+}
+
+.lib-vw.is-embedded .lib-vw__bar > span.is-ok {
+  background: linear-gradient(90deg, var(--teal) 0%, var(--success) 100%);
+}
+
+/* 云端识图队列卡：靛紫 Iris 语义点缀；本地角色识别卡：青绿 Teal 语义点缀 */
+.lib-vw__queue-card .lib-m3-card__title::before {
+  background: var(--iris);
+}
+
+.lib-vw__queue-card .lib-m3-badge {
+  background: var(--iris-soft);
+  color: var(--on-iris-soft);
+}
+
+.lib-vw__tagger .lib-m3-card__title::before {
+  background: var(--teal);
+}
+
+.lib-vw__tagger .lib-m3-badge {
+  background: var(--teal-soft);
+  color: var(--on-teal-soft);
+}
+
+.lib-vw.is-embedded .lib-vw__body {
+  display: block;
+  opacity: 1;
+  visibility: visible;
+}
+
+.lib-vw.is-embedded .lib-vw__body-clip {
+  overflow: visible;
+}
+
+.lib-vw.is-embedded .lib-vw__body-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
+  border-top: 0;
+}
+
+.lib-vw.is-embedded .lib-vw__job {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--m3-surface-sunken);
+  border: 1px solid var(--m3-border);
+  box-shadow: var(--m3-inset);
+}
+
+.lib-vw.is-embedded .lib-vw__status {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--m3-surface-sunken);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  box-shadow: var(--m3-inset);
+}
+
+.lib-vw.is-embedded .lib-vw__status.is-error {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+  box-shadow: none;
+}
+
+.lib-vw.is-embedded .lib-vw__tasks {
+  max-height: 210px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--m3-surface-sunken);
+  border: 1px solid var(--m3-border);
+  box-shadow: var(--m3-inset);
+}
+
+.lib-vw.is-embedded .lib-vw__task {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+.lib-vw.is-embedded .lib-vw__task.is-clickable:hover {
+  background: var(--m3-surface-raised);
+}
+
+.lib-vw.is-embedded .lib-vw__batch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--iris-soft);
+  border: 1px solid color-mix(in srgb, var(--iris) 32%, transparent);
+}
+
+.lib-vw.is-embedded .lib-vw__batch-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--on-iris-soft);
+}
+
+.lib-vw.is-embedded .lib-vw__batch-desc {
+  font-size: var(--text-xs);
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.lib-vw.is-embedded .lib-vw__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.lib-vw.is-embedded .lib-vw__action {
+  min-height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: none;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-vw.is-embedded .lib-vw__action:hover:not(:disabled) {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__action:active:not(:disabled) {
+  background: var(--btn-tonal-pressed);
+  transform: scale(0.97);
+}
+
+.lib-vw.is-embedded .lib-vw__action:disabled {
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.lib-vw.is-embedded .lib-vw__action--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  box-shadow: none;
+}
+
+.lib-vw.is-embedded .lib-vw__action--primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__action--primary:active:not(:disabled) {
+  background: var(--btn-primary-pressed);
+}
+
+.lib-vw.is-embedded .lib-vw__action--ghost {
+  background: transparent;
+  color: var(--btn-ghost-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__action--ghost:hover:not(:disabled) {
+  background: var(--btn-ghost-hover-bg);
+  color: var(--btn-ghost-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__action--danger {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__action--danger:hover:not(:disabled) {
+  background: var(--btn-danger-hover);
+  color: var(--btn-danger-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__split-arrow {
+  border-left: 1px solid color-mix(in srgb, var(--btn-primary-fg) 18%, transparent);
+}
+
+.lib-vw.is-embedded .lib-vw__icon-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-ghost-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__icon-btn:hover {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__tagger {
+  padding: 14px 16px;
+  border-top: 1px solid var(--m3-border);
+  gap: 8px;
+}
+
+.lib-vw__tagger-meta {
+  font-size: var(--text-xs);
+  color: var(--text-2);
+}
+
+.lib-vw.is-embedded .lib-vw__text-btn {
+  min-height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-vw.is-embedded .lib-vw__text-btn:hover:not(:disabled) {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-vw.is-embedded .lib-vw__text-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.lib-vw.is-embedded .lib-vw__text-btn:disabled {
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
+  opacity: 1;
+}
+
+/* ---- 4. 高级筛选浮层（FilterBar & TagCloud）：半透外壳 + 实色圆角分组卡 ---- */
+
+.lib-filter {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--topbar-h) - 126px);
+  padding: 18px 18px 14px;
+  overflow: hidden;
+  background-color: var(--m3-shell);
+  background-image: var(--m3-shell-glow);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+}
+
+.lib-filter__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  padding-bottom: 4px;
+}
+
+.lib-filter__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lib-filter__section {
+  padding: 14px 16px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--m3-rim), var(--m3-shadow-card);
+}
+
+.lib-filter__section:last-of-type {
+  border-bottom: 1px solid var(--m3-border);
+}
+
+.lib-filter__section-head {
+  margin-bottom: 10px;
+}
+
+.lib-filter__section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.lib-filter__section-title::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+/* 明度/冷暖用暖金点缀，画幅/镜头用青绿点缀，区分不同维度 */
+.lib-filter__pair .lib-filter__section-title::before {
+  background: var(--star);
+}
+
+.lib-filter__visual .lib-filter__section-title::before {
+  background: var(--teal);
+}
+
+/* M3 Expressive / Appearance 风格分段器（明显凹槽底 + 饱满色调抬起激活块） */
+.lib-filter__seg {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  background: var(--m3-surface-sunken);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--m3-inset);
+}
+
+.lib-filter__seg button {
+  min-height: 26px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.lib-filter__seg button:hover:not(.is-active) {
+  color: var(--text-1);
+}
+
+.lib-filter__seg button.is-active {
+  background: var(--btn-tonal-bg);
+  border-color: transparent;
+  color: var(--btn-tonal-fg);
+  box-shadow: none;
+}
+
+.lib-filter__seg--mini button {
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* 筛选胶囊芯片（仿 M3 Expressive 无描边 Tonal 胶囊：柔和冷底未选 → 饱满纯色 Tonal 选中） */
+.lib-tagcloud,
+.lib-filter__chips {
+  gap: 7px;
+}
+
+.lib-tagcloud__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-tagcloud__chip:hover {
+  background: var(--btn-subtle-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-tagcloud__chip:active {
+  transform: scale(0.97);
+}
+
+.lib-tagcloud__chip.is-active {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.lib-filter__visual .lib-tagcloud__chip.is-active {
+  background: var(--teal-soft);
+  color: var(--on-teal-soft);
+  box-shadow: none;
+}
+
+.lib-filter__pair .lib-tagcloud__chip.is-active {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  box-shadow: none;
+}
+
+.lib-filter__chip-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.lib-filter__visual-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lib-filter__visual-label {
+  min-width: 34px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* 三取色托盘：明显下凹圆角井 + 抬起胶囊色片 */
+.lib-filter__color-tray {
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--m3-surface-sunken);
+  border: 1px solid var(--m3-border);
+  box-shadow: var(--m3-inset);
+}
+
+.lib-filter__color-tray.is-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lib-filter__color-chip {
+  padding: 3px 8px 3px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+}
+
+.lib-filter__color-chip-swatch {
+  border-radius: 50%;
+}
+
+.lib-filter__color-tray-clear {
+  min-height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.lib-filter__color-tray-clear:hover {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+}
+
+.lib-filter__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--m3-border);
+}
+
+/* 清空全部：仿 M3 Expressive Delete 危险色胶囊（常态柔红 Tonal，悬停亮起粉珊瑚实色） */
+.lib-filter__clear-all {
+  margin-top: 0;
+  min-height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-filter__clear-all:hover {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+}
+
+.lib-filter__clear-all:active {
+  background: var(--btn-danger-pressed);
+  transform: scale(0.97);
+}
+
+/* ---- 5. 图库识图设置 / 提示词窗口 / 全局设置 / 图库注册表 / 自定义供应商弹窗 ---- */
+
+.lib-settings {
+  width: min(540px, calc(100vw - 32px));
+  padding: 18px;
+  background-color: var(--m3-shell);
+  background-image: var(--m3-shell-glow);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+}
+
+.lib-settings__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-settings__card {
+  gap: 10px;
+}
+
+.lib-settings__config-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--iris-soft);
+  border: 1px solid color-mix(in srgb, var(--iris) 35%, transparent);
+  color: var(--on-iris-soft);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.lib-settings__banner-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lib-settings__banner-btn {
+  min-height: 32px;
+  padding: 0 16px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-settings__banner-btn:hover {
+  background: var(--btn-primary-hover);
+}
+
+.lib-settings__banner-btn:active {
+  transform: scale(0.97);
+}
+
+.lib-settings__preset-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.lib-settings__row {
+  padding: 6px 0;
+}
+
+.lib-settings__row + .lib-settings__row {
+  border-top: 1px solid var(--m3-border);
+  padding-top: 10px;
+}
+
+.lib-settings__label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.lib-settings__input,
+.lib-settings__select,
+.lib-settings__vocab {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--m3-border);
+  border-radius: 12px;
+  background: var(--m3-surface-sunken);
+  color: var(--text-1);
+  font-size: var(--text-xs);
+  box-shadow: var(--m3-inset);
+  transition:
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.lib-settings__input:focus,
+.lib-settings__select:focus,
+.lib-settings__vocab:focus {
+  outline: none;
+  background: var(--m3-surface-raised);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+/* 字段配置：胶囊切换芯片 */
+.lib-settings__checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.lib-settings__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.lib-settings__check:hover {
+  background: var(--btn-subtle-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-settings__check.is-checked {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-weight: 600;
+}
+
+.lib-settings__check input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.lib-settings__mini-btn {
+  min-height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-settings__mini-btn:hover:not(:disabled) {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-settings__mini-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.lib-settings__mini-btn:disabled {
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.lib-settings__mini-btn.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
+.lib-settings__mini-btn.lib-reg__remove {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+
+.lib-settings__mini-btn.lib-reg__remove:hover:not(:disabled) {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+}
+
+.lib-reg__badge {
+  padding: 2px 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--badge-neutral-bg);
+  color: var(--badge-neutral-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lib-reg__badge.is-config {
+  border: none;
+  background: var(--success-soft);
+  color: var(--on-success-soft);
+}
+
+.lib-settings__custom-row,
+.lib-settings__alias-item {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--m3-surface-alt);
+  border: 1px solid var(--m3-border);
+}
+
+/* M3 Expressive 药丸开关（GlobalSettingsPanel 等处复用） */
+.lib-filter__switch,
+.lib-settings__switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+  border: 1.5px solid var(--m3-border-strong);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.lib-filter__switch .lib-filter__switch-knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--m3-surface-raised);
+  box-shadow: var(--m3-shadow-pill);
+  transform: translateX(2px);
+  transition:
+    transform var(--motion-expressive),
+    background-color var(--motion-fast);
+}
+
+.lib-filter__switch.is-on,
+.lib-filter__switch[aria-checked="true"],
+.lib-settings__switch.is-on,
+.lib-settings__switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.lib-filter__switch.is-on .lib-filter__switch-knob,
+.lib-filter__switch[aria-checked="true"] .lib-filter__switch-knob {
+  background: var(--on-accent);
+  transform: translateX(20px);
+}
+
+.lib-filter__switch:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* 全局设置中心内的 M3 分区与图库注册表：统一为独立圆角卡 */
+.lib-settings__section {
+  padding: 16px;
+  margin-bottom: 12px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--m3-shadow-card);
+}
+
+.lib-settings__section:last-of-type {
+  border-bottom: 1px solid var(--m3-border);
+}
+
+.lib-settings__section-block {
+  margin-top: 12px;
+  padding: 14px 16px;
+  background: var(--m3-surface-alt);
+  border: 1px solid var(--m3-border);
+  border-radius: 14px;
+}
+
+.lib-reg__row {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--m3-surface-alt);
+  border: 1px solid var(--m3-border);
+}
+
+/* 提示词窗口（PromptPanel） */
+.lib-prompt {
+  padding: 18px;
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-shadow-float);
+}
+
+.lib-prompt__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-prompt__preview,
+.lib-prompt__edit {
+  padding: 10px 12px;
+  border: 1px solid var(--m3-border);
+  border-radius: 12px;
+  background: var(--m3-surface-alt);
+  color: var(--text-1);
+}
+
+.lib-prompt__preview {
+  background: var(--m3-surface-sunken);
+}
+
+.lib-prompt__edit:focus {
+  outline: none;
+  background: var(--m3-surface-raised);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+/* 自定义供应商弹窗（AddProviderDialog） */
+.lib-settings__dialog {
+  padding: 22px;
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-shadow-float);
+}
+
+.lib-settings__dialog .ystk-confirm__btn {
+  min-height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--btn-ghost-fg);
+  font-weight: 600;
+}
+
+.lib-settings__dialog .ystk-confirm__btn:hover:not(:disabled) {
+  background: var(--btn-ghost-hover-bg);
+}
+
+.lib-settings__dialog .ystk-confirm__btn--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
+.lib-settings__dialog .ystk-confirm__btn--primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-fg);
+}
+
+/* ---- 6. 多选批量小窗（BatchPanel）：半透外壳 + 3 张 M3 实色分组卡 ---- */
+
+.lib-batchpanel {
+  background-color: var(--m3-shell);
+  background-image: var(--m3-shell-glow);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+  padding: 16px;
+  gap: 12px;
+}
+
+.lib-batchpanel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--m3-border);
+}
+
+.lib-batchpanel__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.lib-batchpanel__count {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.lib-batchpanel__ops {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-batchpanel__card {
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.lib-batchpanel__card:nth-child(2) .lib-m3-card__title::before {
+  background: var(--star);
+}
+
+.lib-batchpanel__card:nth-child(3) .lib-m3-card__title::before {
+  background: var(--iris);
+}
+
+.lib-batchpanel__input {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
+  color: var(--text-1);
+  box-shadow: var(--m3-inset);
+}
+
+.lib-batchpanel__input:focus {
+  outline: none;
+  background: var(--m3-surface-raised);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+.lib-batchpanel__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.lib-batchpanel__done {
+  width: 100%;
+  min-height: 36px;
+}
+
+/* ---- 7. 详情页覆盖层（DetailView）：磨砂大壳 + 实色圆角检查器卡片 ---- */
+
+.lib-detail-card {
+  background-color: var(--m3-shell);
+  background-image: var(--m3-shell-glow);
+  border: 1px solid var(--m3-border);
+  border-radius: 28px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+}
+
+.lib-detail-stage {
+  background: color-mix(in srgb, var(--bg-app) 45%, transparent);
+}
+
+.lib-detail__view-controls {
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--m3-rim), var(--m3-shadow-card);
+}
+
+.lib-detail__view-ctrl {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+}
+
+.lib-detail__view-ctrl:hover {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.lib-detail__name {
+  padding: 5px 12px;
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-pill);
+  color: var(--text-1);
+}
+
+.lib-detail-side {
+  width: 384px;
+  padding: 16px 16px 18px 14px;
+  gap: 12px;
+  border-left: 1px solid var(--m3-border);
+}
+
+.lib-detail__actions {
+  gap: 8px;
+  padding-bottom: 2px;
+}
+
+.lib-detail__iconbtn {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-ghost-fg);
+  box-shadow: none;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-detail__iconbtn:hover {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-detail__iconbtn:active {
+  transform: scale(0.93);
+}
+
+/* 详情页标星按钮：与 Beta 徽章同系的暖琥珀 Tonal 圆底 */
+.lib-detail__iconbtn.is-starred {
+  background: var(--star-soft);
+  color: var(--star);
+  box-shadow: none;
+}
+
+.lib-detail__send-menu,
+.lib-cell__menu {
+  padding: 6px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: 16px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-float);
+}
+
+.lib-detail__send-menu button,
+.lib-cell__menu button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.lib-detail__send-menu button:not(:disabled):hover,
+.lib-cell__menu button:not(:disabled):hover {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+/* 详情页右侧信息卡：纯实色 M3 Expressive 圆角卡 + 顶缘高光 + 清晰语义标题点 */
+.lib-detail__card {
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: 18px;
+  box-shadow: var(--m3-rim), var(--m3-shadow-card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.lib-detail__card.is-editing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+.lib-detail__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.lib-detail__label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.lib-detail__card:nth-of-type(2) .lib-detail__label::before {
+  background: var(--iris);
+}
+
+.lib-detail__card:nth-of-type(3) .lib-detail__label::before {
+  background: var(--teal);
+}
+
+.lib-detail__card:nth-of-type(4) .lib-detail__label::before {
+  background: var(--star);
+}
+
+.lib-detail__card-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-weight: 600;
+  box-shadow: none;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-detail__card-btn:hover {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-detail__card-btn:active {
+  transform: scale(0.96);
+}
+
+.lib-detail__card-btn.is-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
+.lib-detail__card-btn.is-primary:hover {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-fg);
+}
+
+.lib-detail__tag {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-alt);
+  border: 1px solid var(--m3-border-strong);
+  color: var(--text-1);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.lib-detail__tag:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+/* 角色与小模型标签：靛紫 Iris Tonal 胶囊 */
+.lib-detail__tag.is-tagger,
+.lib-detail__char-chip {
+  background: var(--iris-soft);
+  border: 1px solid color-mix(in srgb, var(--iris) 45%, transparent);
+  color: var(--on-iris-soft);
+}
+
+.lib-detail__hist {
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--m3-surface-sunken);
+  border: 1px solid var(--m3-border);
+  box-shadow: var(--m3-inset);
+}
+
+/* ---- 8. 捞同角色工作台（CharacterRescueModal） & 空状态卡片 ---- */
+
+.lib-rescue__modal {
+  background: var(--m3-shell);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-shadow-float);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.lib-rescue__head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--m3-border);
+}
+
+.lib-rescue__title {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.lib-rescue__close {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.lib-rescue__close:hover {
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-rescue__controls {
+  margin: 12px 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-card);
+  background: var(--m3-surface);
+  box-shadow: var(--m3-shadow-card);
+}
+
+.lib-rescue__input {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--m3-border);
+  background: var(--m3-surface-alt);
+}
+
+.lib-rescue__input:focus {
+  background: var(--m3-surface-raised);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+.lib-rescue__card {
+  border-radius: 14px;
+}
+
+.lib-rescue__foot {
+  padding: 14px 20px;
+  background: var(--m3-surface);
+  border-top: 1px solid var(--m3-border);
+}
+
+/* 未绑定态 / 居中引导卡 + Expressive 胶囊按钮 */
+.lib-card,
+.lib-empty__card {
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-border);
+  border-radius: 24px;
+  box-shadow: var(--m3-shadow-float);
+}
+
+.lib-empty__btn {
+  min-height: 40px;
+  padding: 0 22px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.lib-empty__btn:hover:not(:disabled) {
+  background: var(--btn-tonal-hover);
+  color: var(--btn-tonal-fg);
+}
+
+.lib-empty__btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.lib-empty__btn--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
+.lib-empty__btn--primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-fg);
+}
+
+.lib-quicklist__item {
+  border-radius: 14px;
+  background: var(--m3-surface-alt);
+  border: 1px solid var(--m3-border);
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.lib-quicklist__item:hover {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--m3-border));
+}

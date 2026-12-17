@@ -353,7 +353,10 @@ export function SearchBar() {
       )}
       <button
         type="button"
-        className={"lib-toolbar__btn" + (filterOpen ? " lib-toolbar__btn--primary" : "")}
+        className={
+          "lib-toolbar__btn " +
+          (filterOpen ? "lib-toolbar__btn--primary" : "lib-toolbar__btn--tonal")
+        }
         onClick={() => setFilterOpen(!filterOpen)}
       >
         高级筛选

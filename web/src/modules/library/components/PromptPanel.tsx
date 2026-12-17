@@ -61,61 +61,73 @@ export function PromptPanel({
       style={{ top, right, width, maxHeight }}
       onClick={(e) => e.stopPropagation()}
     >
-      <header className="lib-prompt__head">
-        <span className="lib-prompt__title">识图提示词</span>
-        <span className="lib-prompt__sub">字段部分由「字段配置」自动生成</span>
+      <header className="lib-m3-panel-head lib-prompt__head">
+        <div className="lib-m3-panel-head__copy">
+          <h2 className="lib-m3-panel-head__title">识图提示词</h2>
+          <span className="lib-m3-panel-head__sub">
+            字段部分由「字段配置」自动生成
+          </span>
+        </div>
       </header>
-      <label className="lib-prompt__block">
-        <span className="lib-prompt__label">完整预览（只读）</span>
-        <textarea className="lib-prompt__preview" rows={12} readOnly value={preview} />
-      </label>
-      <label className="lib-prompt__block">
-        <span className="lib-prompt__label">开头（角色设定 / 观察流程）</span>
-        <textarea
-          className="lib-prompt__edit"
-          rows={6}
-          value={headDraft}
-          onChange={(e) => setHeadDraft(e.target.value)}
-          onBlur={() =>
-            patchLib({ promptHead: headDraft === TEMPLATE_HEAD ? "" : headDraft })
-          }
-        />
-        <button
-          type="button"
-          className="lib-settings__mini-btn"
-          onClick={() => {
-            setHeadDraft(TEMPLATE_HEAD);
-            patchLib({ promptHead: "" });
-          }}
-        >
-          恢复默认
-        </button>
-      </label>
-      <label className="lib-prompt__block">
-        <span className="lib-prompt__label">结尾（质量要求 / 示例 / 格式规则）</span>
-        <textarea
-          className="lib-prompt__edit"
-          rows={8}
-          value={tailDraft}
-          onChange={(e) => setTailDraft(e.target.value)}
-          onBlur={() =>
-            patchLib({ promptTail: tailDraft === TEMPLATE_TAIL ? "" : tailDraft })
-          }
-        />
-        <button
-          type="button"
-          className="lib-settings__mini-btn"
-          onClick={() => {
-            setTailDraft(TEMPLATE_TAIL);
-            patchLib({ promptTail: "" });
-          }}
-        >
-          恢复默认
-        </button>
-      </label>
-      <p className="lib-prompt__hint">
-        修改即时保存到当前图库（.ystk/meta.json）；对存量图片生效需「全库重跑」。
-      </p>
+      <div className="lib-prompt__cards">
+        <section className="lib-m3-card lib-prompt__block">
+          <div className="lib-m3-card__head">
+            <span className="lib-m3-card__title">完整预览（只读）</span>
+          </div>
+          <textarea className="lib-prompt__preview" rows={11} readOnly value={preview} />
+        </section>
+        <section className="lib-m3-card lib-prompt__block">
+          <div className="lib-m3-card__head">
+            <span className="lib-m3-card__title">开头（角色设定 / 观察流程）</span>
+            <button
+              type="button"
+              className="lib-settings__mini-btn"
+              onClick={() => {
+                setHeadDraft(TEMPLATE_HEAD);
+                patchLib({ promptHead: "" });
+              }}
+            >
+              恢复默认
+            </button>
+          </div>
+          <textarea
+            className="lib-prompt__edit"
+            rows={6}
+            value={headDraft}
+            onChange={(e) => setHeadDraft(e.target.value)}
+            onBlur={() =>
+              patchLib({ promptHead: headDraft === TEMPLATE_HEAD ? "" : headDraft })
+            }
+          />
+        </section>
+        <section className="lib-m3-card lib-prompt__block">
+          <div className="lib-m3-card__head">
+            <span className="lib-m3-card__title">结尾（质量要求 / 示例 / 格式规则）</span>
+            <button
+              type="button"
+              className="lib-settings__mini-btn"
+              onClick={() => {
+                setTailDraft(TEMPLATE_TAIL);
+                patchLib({ promptTail: "" });
+              }}
+            >
+              恢复默认
+            </button>
+          </div>
+          <textarea
+            className="lib-prompt__edit"
+            rows={8}
+            value={tailDraft}
+            onChange={(e) => setTailDraft(e.target.value)}
+            onBlur={() =>
+              patchLib({ promptTail: tailDraft === TEMPLATE_TAIL ? "" : tailDraft })
+            }
+          />
+        </section>
+        <p className="lib-prompt__hint">
+          修改即时保存到当前图库（.ystk/meta.json）；对存量图片生效需「全库重跑」。
+        </p>
+      </div>
     </div>
   );
 }

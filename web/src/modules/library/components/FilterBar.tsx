@@ -280,51 +280,84 @@ export function FilterBar() {
       onClick={() => setFilterOpen(false)}
     >
       <div className="lib-filter" onClick={(e) => e.stopPropagation()}>
-        <TagCloud />
-
-        <section className="lib-filter__section">
-          <header className="lib-filter__section-head">
-            <span className="lib-filter__section-title">明度</span>
-          </header>
-          <div className="lib-filter__chips">
-            {TONE_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={
-                  "lib-tagcloud__chip" +
-                  (toneFilter.includes(opt.value) ? " is-active" : "")
-                }
-                aria-pressed={toneFilter.includes(opt.value)}
-                onClick={() => setToneFilter(opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
+        <header className="lib-m3-panel-head">
+          <div className="lib-m3-panel-head__copy">
+            <h2 className="lib-m3-panel-head__title">高级筛选</h2>
+            <span className="lib-m3-panel-head__sub">
+              组合标签、影调、画幅镜头与三托盘取色
+            </span>
           </div>
-        </section>
+          <button
+            type="button"
+            className="lib-m3-icon-close"
+            aria-label="关闭高级筛选"
+            onClick={() => setFilterOpen(false)}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </header>
 
-        <section className="lib-filter__section">
-          <header className="lib-filter__section-head">
-            <span className="lib-filter__section-title">冷暖</span>
-          </header>
-          <div className="lib-filter__chips">
-            {WARMTH_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={
-                  "lib-tagcloud__chip" +
-                  (warmthFilter.includes(opt.value) ? " is-active" : "")
-                }
-                aria-pressed={warmthFilter.includes(opt.value)}
-                onClick={() => setWarmthFilter(opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
+        <div className="lib-filter__scroll">
+          <TagCloud />
+
+          <div className="lib-filter__pair">
+            <section className="lib-filter__section">
+              <header className="lib-filter__section-head">
+                <span className="lib-filter__section-title">明度</span>
+              </header>
+              <div className="lib-filter__chips">
+                {TONE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={
+                      "lib-tagcloud__chip" +
+                      (toneFilter.includes(opt.value) ? " is-active" : "")
+                    }
+                    aria-pressed={toneFilter.includes(opt.value)}
+                    onClick={() => setToneFilter(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="lib-filter__section">
+              <header className="lib-filter__section-head">
+                <span className="lib-filter__section-title">冷暖</span>
+              </header>
+              <div className="lib-filter__chips">
+                {WARMTH_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={
+                      "lib-tagcloud__chip" +
+                      (warmthFilter.includes(opt.value) ? " is-active" : "")
+                    }
+                    aria-pressed={warmthFilter.includes(opt.value)}
+                    onClick={() => setWarmthFilter(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </section>
           </div>
-        </section>
 
         {(characterFacets.characters.length > 0 || characterFacets.copyrights.length > 0) && (
           <section className="lib-filter__section lib-filter__visual">
@@ -629,13 +662,17 @@ export function FilterBar() {
           </div>
         </section>
 
-        <button
-          type="button"
-          className="lib-filter__clear-all"
-          onClick={clearSearchAndFilters}
-        >
-          清空全部
-        </button>
+        </div>
+
+        <footer className="lib-filter__foot">
+          <button
+            type="button"
+            className="lib-filter__clear-all"
+            onClick={clearSearchAndFilters}
+          >
+            清空全部
+          </button>
+        </footer>
       </div>
     </div>
   );

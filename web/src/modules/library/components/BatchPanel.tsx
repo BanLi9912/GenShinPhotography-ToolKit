@@ -271,120 +271,136 @@ export function BatchPanel({ leaving = false }: { leaving?: boolean }) {
           </span>
         </div>
         <div className="lib-batchpanel__ops">
-          <BatchInput
-            placeholder="标签文本"
-            label="加 tag"
-            disabled={!hasSelection}
-            onConfirm={handleAddTag}
-          />
-          <BatchInput
-            placeholder="标签文本"
-            label="删 tag"
-            disabled={!hasSelection}
-            onConfirm={handleRemoveTag}
-          />
-          <BatchInput
-            placeholder="备注内容"
-            label="备注"
-            disabled={!hasSelection}
-            onConfirm={handleSetNote}
-          />
-          <div className="lib-batchpanel__row">
+          <section className="lib-m3-card lib-batchpanel__card">
+            <div className="lib-m3-card__head">
+              <span className="lib-m3-card__title">标签与备注</span>
+            </div>
+            <BatchInput
+              placeholder="输入要添加的标签…"
+              label="加 tag"
+              disabled={!hasSelection}
+              onConfirm={handleAddTag}
+            />
+            <BatchInput
+              placeholder="输入要移除的标签…"
+              label="删 tag"
+              disabled={!hasSelection}
+              onConfirm={handleRemoveTag}
+            />
+            <BatchInput
+              placeholder="写入或清空备注…"
+              label="备注"
+              disabled={!hasSelection}
+              onConfirm={handleSetNote}
+            />
+          </section>
+
+          <section className="lib-m3-card lib-batchpanel__card">
+            <div className="lib-m3-card__head">
+              <span className="lib-m3-card__title">标记与流转</span>
+            </div>
+            <div className="lib-batchpanel__row">
+              <button
+                type="button"
+                className="lib-toolbar__btn"
+                disabled={!hasSelection}
+                onClick={() => handleStar(true)}
+              >
+                标星
+              </button>
+              <button
+                type="button"
+                className="lib-toolbar__btn"
+                disabled={!hasSelection}
+                onClick={() => handleStar(false)}
+              >
+                取消标星
+              </button>
+            </div>
+            <div className="lib-batchpanel__row">
+              <button
+                type="button"
+                className="lib-toolbar__btn lib-toolbar__btn--tonal"
+                disabled={!hasSelection}
+                title={
+                  hasSelection
+                    ? `把选中图送到 M1 灵感画布（一次最多 ${SEND_TO_CANVAS_LIMIT} 张）`
+                    : undefined
+                }
+                onClick={handleBatchSendToCanvas}
+              >
+                送去画布
+              </button>
+            </div>
+          </section>
+
+          <section className="lib-m3-card lib-batchpanel__card">
+            <div className="lib-m3-card__head">
+              <span className="lib-m3-card__title">智能识别</span>
+            </div>
+            <div className="lib-batchpanel__row">
+              <button
+                type="button"
+                className="lib-toolbar__btn lib-toolbar__btn--tonal"
+                disabled={!hasSelection}
+                title={
+                  !hasSelection
+                    ? undefined
+                    : "转交侧栏识图页确认：识别未完成项（默认）或识别全部"
+                }
+                onClick={handleBatchVision}
+              >
+                批量识图{hasSelection ? `（${pendingSelected}）` : ""}
+              </button>
+            </div>
+            <div className="lib-batchpanel__row">
+              <button
+                type="button"
+                className="lib-toolbar__btn"
+                disabled={!hasSelection || taggerRunning}
+                title="使用本地 Camie Tagger v2 识别二次元角色与作品（零 API 费用，不动已有描述）"
+                onClick={handleBatchTagger}
+              >
+                {taggerRunning ? "识别中…" : "识别角色"}
+              </button>
+              <button
+                type="button"
+                className="lib-toolbar__btn"
+                disabled={!hasSelection}
+                title="以选中 1~6 张为种子图，从全库捞出同角色候选图并一键批量贴标"
+                onClick={handleCharacterRescue}
+              >
+                捞同角色
+              </button>
+            </div>
+          </section>
+
+          <div className="lib-batchpanel__foot">
+            <div className="lib-batchpanel__row">
+              <button
+                type="button"
+                className="lib-toolbar__btn"
+                onClick={selectAll}
+              >
+                全选
+              </button>
+              <button
+                type="button"
+                className="lib-toolbar__btn lib-toolbar__btn--ghost"
+                disabled={!hasSelection}
+                onClick={clearSelection}
+              >
+                清除选择
+              </button>
+            </div>
             <button
               type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection}
-              onClick={() => handleStar(true)}
+              className="lib-m3-btn lib-m3-btn--primary lib-batchpanel__done"
+              onClick={() => setSelectMode(false)}
             >
-              标星
-            </button>
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection}
-              onClick={() => handleStar(false)}
-            >
-              取消标星
+              完成
             </button>
           </div>
-          {/* M3.5.3.2+ 批量识图：点击转交识图面板确认（识别未完成项/识别全部），
-              确认前不入队；有选中即可点（2026-08-22 用户口径放宽） */}
-          <div className="lib-batchpanel__row">
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection}
-              title={
-                !hasSelection
-                  ? undefined
-                  : "转交识图面板确认：识别未完成项（默认）或识别全部"
-              }
-              onClick={handleBatchVision}
-            >
-              批量识图{hasSelection ? `（${pendingSelected}）` : ""}
-            </button>
-          </div>
-          {/* 本地角色识别（零费用）+ 捞同角色兜底打标 */}
-          <div className="lib-batchpanel__row">
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection || taggerRunning}
-              title="使用本地 Camie Tagger v2 识别二次元角色与作品（零 API 费用，不动已有描述）"
-              onClick={handleBatchTagger}
-            >
-              {taggerRunning ? "识别中…" : "识别角色"}
-            </button>
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection}
-              title="以选中 1~6 张为种子图，从全库捞出同角色候选图并一键批量贴标"
-              onClick={handleCharacterRescue}
-            >
-              捞同角色
-            </button>
-          </div>
-          {/* 批量送画布（任务 M3.6 R5.2）：上限 50 张/次，超出截断并提示 */}
-          <div className="lib-batchpanel__row">
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection}
-              title={
-                hasSelection
-                  ? `把选中图送到 M1 灵感画布（一次最多 ${SEND_TO_CANVAS_LIMIT} 张）`
-                  : undefined
-              }
-              onClick={handleBatchSendToCanvas}
-            >
-              送去画布
-            </button>
-          </div>
-          <div className="lib-batchpanel__row">
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              onClick={selectAll}
-            >
-              全选
-            </button>
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              disabled={!hasSelection}
-              onClick={clearSelection}
-            >
-              清除选择
-            </button>
-          </div>
-          <button
-            type="button"
-            className="lib-toolbar__btn lib-toolbar__btn--primary"
-            onClick={() => setSelectMode(false)}
-          >
-            完成
-          </button>
         </div>
       </div>
       {/* dock 手柄层（移植自 LabPage.tsx:143-173；手柄不放面板内，收起滑出不带走） */}

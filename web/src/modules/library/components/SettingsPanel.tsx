@@ -484,16 +484,43 @@ export function SettingsPanel({
         } as CSSProperties}
         onClick={(e) => e.stopPropagation()}
       >
-        <section className="lib-settings__section">
-          <header className="lib-settings__section-head">
-            <span className="lib-settings__section-title">当前图库</span>
-          </header>
-          {!lib && <p className="lib-settings__hint">载入中…</p>}
-          {lib && (
-            <>
-              {configDirty && (
-                <div className="lib-settings__config-banner">
-                  <span>识图配置已变更，对存量图片生效需全库重跑</span>
+        <header className="lib-m3-panel-head">
+          <div className="lib-m3-panel-head__copy">
+            <h2 className="lib-m3-panel-head__title">图库识图设置</h2>
+            <span className="lib-m3-panel-head__sub">
+              仅作用于当前图库，修改即时保存
+            </span>
+          </div>
+          <button
+            type="button"
+            className="lib-m3-icon-close"
+            aria-label="关闭设置面板"
+            onClick={() => setSettingsOpen(false)}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </header>
+
+        {!lib && <p className="lib-settings__hint">载入中…</p>}
+        {lib && (
+          <div className="lib-settings__cards">
+            {configDirty && (
+              <div className="lib-settings__config-banner">
+                <span>识图配置已变更，对存量图片生效需全库重跑</span>
+                <div className="lib-settings__banner-ops">
                   <button
                     type="button"
                     className="lib-settings__banner-btn"
@@ -509,7 +536,13 @@ export function SettingsPanel({
                     知道了
                   </button>
                 </div>
-              )}
+              </div>
+            )}
+
+            <section className="lib-m3-card lib-settings__card">
+              <header className="lib-m3-card__head">
+                <span className="lib-m3-card__title">识别参数</span>
+              </header>
               <SettingsRow label="压缩档位">
                 <div
                   className="lib-filter__seg"
@@ -543,162 +576,180 @@ export function SettingsPanel({
                 </div>
               </SettingsRow>
               <SettingsRow label="分析预设">
-                <select
-                  className="lib-settings__select"
-                  value={lib.presetId}
-                  onChange={(e) => applyPreset(e.target.value)}
-                >
-                  {VISION_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                  {lib.presetId === "custom" && (
-                    <option value="custom" disabled>
-                      自定义
-                    </option>
-                  )}
-                </select>
-                <button
-                  type="button"
-                  className="lib-settings__mini-btn"
-                  title="查看与自定义识图提示词（开头/结尾两段）"
-                  onClick={() => setPromptOpen((v) => !v)}
-                >
-                  {promptOpen ? "收起提示词" : "提示词"}
-                </button>
+                <div className="lib-settings__preset-ctrl">
+                  <select
+                    className="lib-settings__select"
+                    value={lib.presetId}
+                    onChange={(e) => applyPreset(e.target.value)}
+                  >
+                    {VISION_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                    {lib.presetId === "custom" && (
+                      <option value="custom" disabled>
+                        自定义
+                      </option>
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    className={
+                      "lib-settings__mini-btn" + (promptOpen ? " is-active" : "")
+                    }
+                    title="查看与自定义识图提示词（开头/结尾两段）"
+                    onClick={() => setPromptOpen((v) => !v)}
+                  >
+                    {promptOpen ? "收起提示词" : "提示词"}
+                  </button>
+                </div>
               </SettingsRow>
+            </section>
 
-              <div className="lib-settings__block">
-                <span className="lib-settings__label">字段配置</span>
-                <div className="lib-settings__checks">
-                  {BUILTIN_FIELDS.map((def) => (
-                    <label key={def.key} className="lib-settings__check">
-                      <input
-                        type="checkbox"
-                        checked={isFieldOn(def)}
-                        onChange={() => toggleField(def)}
-                      />
-                      <span>{FIELD_LABELS[def.key] ?? def.key}</span>
-                    </label>
-                  ))}
-                </div>
+            <section className="lib-m3-card lib-settings__card">
+              <header className="lib-m3-card__head">
+                <span className="lib-m3-card__title">字段配置</span>
+                <span className="lib-m3-badge">
+                  {BUILTIN_FIELDS.filter(isFieldOn).length}/{BUILTIN_FIELDS.length}
+                </span>
+              </header>
+              <div className="lib-settings__checks">
+                {BUILTIN_FIELDS.map((def) => (
+                  <label
+                    key={def.key}
+                    className={
+                      "lib-settings__check" + (isFieldOn(def) ? " is-checked" : "")
+                    }
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isFieldOn(def)}
+                      onChange={() => toggleField(def)}
+                    />
+                    <span>{FIELD_LABELS[def.key] ?? def.key}</span>
+                  </label>
+                ))}
               </div>
+            </section>
 
-              <div className="lib-settings__block">
-                <span className="lib-settings__label">词表编辑</span>
-                <div className="lib-settings__vocabs">
-                  {VOCAB_FIELDS.map((key) => (
-                    <label key={key} className="lib-settings__vocab-row">
-                      <span className="lib-settings__hint">
-                        {FIELD_LABELS[key]}词表（逗号/顿号/斜杠/换行分隔）
-                      </span>
-                      <textarea
-                        className="lib-settings__vocab"
-                        rows={2}
-                        value={vocabs[key] ?? ""}
-                        onChange={(e) =>
-                          setVocabs((prev) => ({
-                            ...prev,
-                            [key]: e.target.value,
-                          }))
-                        }
-                        onBlur={() => commitVocab(key)}
-                      />
-                    </label>
-                  ))}
-                </div>
+            <section className="lib-m3-card lib-settings__card">
+              <header className="lib-m3-card__head">
+                <span className="lib-m3-card__title">词表编辑</span>
+                <span className="lib-settings__hint">逗号 / 顿号 / 斜杠 / 换行分隔</span>
+              </header>
+              <div className="lib-settings__vocabs">
+                {VOCAB_FIELDS.map((key) => (
+                  <label key={key} className="lib-settings__vocab-row">
+                    <span className="lib-settings__label">{FIELD_LABELS[key]}词表</span>
+                    <textarea
+                      className="lib-settings__vocab"
+                      rows={2}
+                      value={vocabs[key] ?? ""}
+                      onChange={(e) =>
+                        setVocabs((prev) => ({
+                          ...prev,
+                          [key]: e.target.value,
+                        }))
+                      }
+                      onBlur={() => commitVocab(key)}
+                    />
+                  </label>
+                ))}
               </div>
+            </section>
 
-              <div className="lib-settings__block">
-                <span className="lib-settings__label">自定义字段</span>
-                <div className="lib-settings__custom">
-                  {customs.length > 0 && (
-                    <div className="lib-settings__custom-list">
-                      {customs.map((c) => (
-                        <div key={c.key} className="lib-settings__custom-row">
-                          <span>
-                            {c.label}（{c.key} · {c.type}）
-                          </span>
-                          <button
-                            type="button"
-                            className="lib-settings__mini-btn"
-                            onClick={() => removeCustom(c.key)}
-                          >
-                            删除
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <div className="lib-settings__custom-form">
+            <section className="lib-m3-card lib-settings__card">
+              <header className="lib-m3-card__head">
+                <span className="lib-m3-card__title">自定义字段</span>
+                <span className="lib-m3-badge">{customs.length} 项</span>
+              </header>
+              <div className="lib-settings__custom">
+                {customs.length > 0 && (
+                  <div className="lib-settings__custom-list">
+                    {customs.map((c) => (
+                      <div key={c.key} className="lib-settings__custom-row">
+                        <span>
+                          {c.label}（{c.key} · {c.type}）
+                        </span>
+                        <button
+                          type="button"
+                          className="lib-settings__mini-btn"
+                          onClick={() => removeCustom(c.key)}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="lib-settings__custom-form">
+                  <input
+                    className="lib-settings__input"
+                    placeholder="key"
+                    value={customDraft.key}
+                    onChange={(e) =>
+                      setCustomDraft({ ...customDraft, key: e.target.value })
+                    }
+                  />
+                  <input
+                    className="lib-settings__input"
+                    placeholder="label"
+                    value={customDraft.label}
+                    onChange={(e) =>
+                      setCustomDraft({ ...customDraft, label: e.target.value })
+                    }
+                  />
+                  <select
+                    className="lib-settings__select"
+                    value={customDraft.type}
+                    onChange={(e) =>
+                      setCustomDraft({
+                        ...customDraft,
+                        type: e.target.value as CustomFieldDef["type"],
+                      })
+                    }
+                  >
+                    <option value="string">string</option>
+                    <option value="string[]">string[]</option>
+                    <option value="enum">enum</option>
+                  </select>
+                  <input
+                    className="lib-settings__input"
+                    placeholder="hint"
+                    value={customDraft.hint}
+                    onChange={(e) =>
+                      setCustomDraft({ ...customDraft, hint: e.target.value })
+                    }
+                  />
+                  {customDraft.type === "enum" && (
                     <input
                       className="lib-settings__input"
-                      placeholder="key"
-                      value={customDraft.key}
-                      onChange={(e) =>
-                        setCustomDraft({ ...customDraft, key: e.target.value })
-                      }
-                    />
-                    <input
-                      className="lib-settings__input"
-                      placeholder="label"
-                      value={customDraft.label}
-                      onChange={(e) =>
-                        setCustomDraft({ ...customDraft, label: e.target.value })
-                      }
-                    />
-                    <select
-                      className="lib-settings__select"
-                      value={customDraft.type}
+                      placeholder="options（逗号/顿号/斜杠分隔）"
+                      value={customDraft.options}
                       onChange={(e) =>
                         setCustomDraft({
                           ...customDraft,
-                          type: e.target.value as CustomFieldDef["type"],
+                          options: e.target.value,
                         })
                       }
-                    >
-                      <option value="string">string</option>
-                      <option value="string[]">string[]</option>
-                      <option value="enum">enum</option>
-                    </select>
-                    <input
-                      className="lib-settings__input"
-                      placeholder="hint"
-                      value={customDraft.hint}
-                      onChange={(e) =>
-                        setCustomDraft({ ...customDraft, hint: e.target.value })
-                      }
                     />
-                    {customDraft.type === "enum" && (
-                      <input
-                        className="lib-settings__input"
-                        placeholder="options（逗号/顿号/斜杠分隔）"
-                        value={customDraft.options}
-                        onChange={(e) =>
-                          setCustomDraft({
-                            ...customDraft,
-                            options: e.target.value,
-                          })
-                        }
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className="lib-settings__mini-btn"
-                      onClick={addCustom}
-                    >
-                      添加
-                    </button>
-                  </div>
-                  {customError && (
-                    <p className="lib-settings__error">{customError}</p>
                   )}
+                  <button
+                    type="button"
+                    className="lib-settings__mini-btn"
+                    onClick={addCustom}
+                  >
+                    添加
+                  </button>
                 </div>
+                {customError && (
+                  <p className="lib-settings__error">{customError}</p>
+                )}
               </div>
-            </>
-          )}
-        </section>
+            </section>
+          </div>
+        )}
       </div>
     </div>
   );

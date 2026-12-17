@@ -44,8 +44,8 @@ import { SearchBar } from "./SearchBar";
 import { SettingsPanel } from "./SettingsPanel";
 import { SharePackageDrop } from "./SharePackageDrop";
 import { attachSmoothWheelScroll } from "./smoothWheel";
-import { VisionWidget } from "./VisionWidget";
 import "./LibraryPage.css";
+import "./LibraryM3Expressive.css";
 
 /**
  * M3 参考图库主页（任务 M3.1/M3.2/M3.3）：
@@ -1480,10 +1480,9 @@ function LibraryPageBody() {
         <SearchBar />
       </div>
       <FilterBar />
-      {/* 文件夹树左侧浮层（2026-10-17 从高级筛选迁出）：贴左缘静止片刻自动弹出 */}
+      {/* 整合侧栏：合并文件夹树 + 识图/任务状态（默认展开先显示文件夹，可切换页签与固定） */}
       <FolderDrawer />
       <SettingsPanel toolbarRef={toolbarRef} />
-      <VisionWidget />
       <CharacterRescueModal />
       <CrossHint />
       {/* 命中数行与视觉逼近/联想关键词合并到同一悬浮玻璃栏（RefineBar），

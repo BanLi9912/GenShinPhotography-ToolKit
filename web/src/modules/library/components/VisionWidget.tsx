@@ -63,13 +63,14 @@ type QueueConfirmRequest = {
   onConfirm: () => void;
 };
 
-export function VisionWidget() {
+export function VisionWidget({ embedded = true }: { embedded?: boolean }) {
   const vision = useLibraryStore((s) => s.vision);
   const visionDismissed = useLibraryStore((s) => s.visionDismissed);
   const visionPending = useLibraryStore((s) => s.visionPending);
   const visionBatchRequest = useLibraryStore((s) => s.visionBatchRequest);
   const visionWidgetOpen = useLibraryStore((s) => s.visionWidgetOpen);
   const setVisionWidgetOpen = useLibraryStore((s) => s.setVisionWidgetOpen);
+  const setFolderDrawerOpen = useLibraryStore((s) => s.setFolderDrawerOpen);
   const dismissVisionWidget = useLibraryStore((s) => s.dismissVisionWidget);
   const confirmVisionLaunch = useLibraryStore((s) => s.confirmVisionLaunch);
   const cancelVisionLaunch = useLibraryStore((s) => s.cancelVisionLaunch);
@@ -215,20 +216,25 @@ export function VisionWidget() {
   /** M3.5.3.3：列表 = 未完成（running/waiting/failed）全量，done 行不渲染（header 已有
    *  计数与失败数，done 逐行无信息增量）；全量简单 DOM、不做虚拟化（数百~数千行可接受） */
   const visibleTasks = tasks.filter((t) => t.status !== "done");
-  // 2026-10-24：扫描/分析运行中也要显示（进度已从工具栏迁到这里）
+  // 2026-10-24：扫描/分析运行中也要显示（进度已从工具栏迁到这里）；
+  // 嵌入左侧整合侧栏时始终可见，方便随时查看全库进度、扫描缺口或触发本地角色识别。
   const visible =
-    !visionDismissed &&
-    (jobKind !== null ||
-      running ||
-      total > 0 ||
-      blockedReason !== null ||
-      visionPending ||
-      visionBatchRequest !== null ||
-      items.length > 0);
-  // 新图库识图确认 / 批量识图确认：自动展开详情（确认按钮在 body 操作区）
+    embedded ||
+    (!visionDismissed &&
+      (jobKind !== null ||
+        running ||
+        total > 0 ||
+        blockedReason !== null ||
+        visionPending ||
+        visionBatchRequest !== null ||
+        items.length > 0));
+  // 新图库识图确认 / 批量识图确认：自动展开整合侧栏并切到识图标签页
   useEffect(() => {
-    if (visionPending || visionBatchRequest !== null) setVisionWidgetOpen(true);
-  }, [visionPending, visionBatchRequest, setVisionWidgetOpen]);
+    if (visionPending || visionBatchRequest !== null) {
+      setVisionWidgetOpen(true);
+      setFolderDrawerOpen(true, "vision");
+    }
+  }, [visionPending, visionBatchRequest, setVisionWidgetOpen, setFolderDrawerOpen]);
 
   // 确认环节结束（pending 落下）即清空「已移出」排除集，避免污染下一轮确认
   useEffect(() => {
@@ -460,7 +466,7 @@ export function VisionWidget() {
         type="button"
         className="lib-vw__action lib-vw__action--primary lib-vw__split-main"
         style={{
-          borderRadius: "var(--radius-sm) 0 0 var(--radius-sm)",
+          borderRadius: "var(--radius-pill) 0 0 var(--radius-pill)",
         }}
         onClick={handleRetryFailed}
       >
@@ -470,11 +476,11 @@ export function VisionWidget() {
         type="button"
         className="lib-vw__action lib-vw__action--primary lib-vw__split-arrow"
         style={{
-          flex: "0 0 26px",
-          width: 26,
+          flex: "0 0 30px",
+          width: 30,
           padding: 0,
           marginLeft: -1,
-          borderRadius: "0 var(--radius-sm) var(--radius-sm) 0",
+          borderRadius: "0 var(--radius-pill) var(--radius-pill) 0",
         }}
         title="选择重试范围"
         aria-label="选择重试范围"
@@ -488,117 +494,133 @@ export function VisionWidget() {
   );
 
   return (
-    <div className={"lib-vw" + (visionWidgetOpen ? " is-open" : "")}>
-      {/* header 行 = 收起态全貌（常显）；整行点击展开/收起；内部按钮 stopPropagation */}
-      <div
-        className="lib-vw__head"
-        onClick={() => setVisionWidgetOpen(!visionWidgetOpen)}
-      >
-        <span className={"lib-vw__dot" + dotCls} aria-hidden="true" />
-        <span className={"lib-vw__text" + (allDoneOk ? " is-ok" : "")}>
-          {pillText}
-        </span>
-        {/* 图库分析进行中：暂停/继续（原来在工具栏读数旁，2026-10-24 随读数迁入；
-            点钮不触发展开/收起，故 stopPropagation） */}
-        {jobKind === "analysis" && (
-          <button
-            type="button"
-            className="lib-vw__icon-btn"
-            title={analysis.paused ? "继续分析" : "暂停分析"}
-            aria-label={analysis.paused ? "继续分析" : "暂停分析"}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (analysis.paused) resumeAnalysis();
-              else pauseAnalysis();
-            }}
-          >
-            <svg
-              width="10"
-              height="10"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              {analysis.paused ? (
-                <path d="M8 5v14l11-7z" />
-              ) : (
-                <>
-                  <rect x="6" y="4" width="4" height="16" rx="1" />
-                  <rect x="14" y="4" width="4" height="16" rx="1" />
-                </>
-              )}
-            </svg>
-          </button>
-        )}
-        {running && (
-          <button
-            type="button"
-            className="lib-vw__icon-btn"
-            title="中止（已完成条目不会重跑）"
-            aria-label="中止识图"
-            onClick={(e) => {
-              e.stopPropagation();
-              abortVisionQueue();
-            }}
-          >
-            <svg
-              width="10"
-              height="10"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <rect x="5" y="5" width="14" height="14" rx="2" />
-            </svg>
-          </button>
-        )}
-        <svg
-          className={"lib-vw__chevron" + (visionWidgetOpen ? " is-up" : "")}
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
+    <div
+      className={
+        "lib-vw" +
+        (embedded ? " is-embedded is-open" : visionWidgetOpen ? " is-open" : "")
+      }
+    >
+      {/* 实时状态总览卡 */}
+      <section className="lib-m3-card lib-vw__summary-card">
+        <div
+          className="lib-vw__head"
+          onClick={embedded ? undefined : () => setVisionWidgetOpen(!visionWidgetOpen)}
         >
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      </div>
-      {/* 贴 header 行底缘的常显进度条（2px；收起态也有进度指示，展开不重复第二个） */}
-      <div className="lib-vw__bar">
-        <span
-          className={allDoneOk ? "is-ok" : ""}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      {/* body = 展开态内容（常挂载：grid-template-rows 0fr/1fr + opacity 双向过渡才能播
-          收起动效——条件卸载无法退场，故不以 visionWidgetOpen 卸载；收起态 visibility 隐藏移出
-          可聚焦/可读树，功能逻辑与显示条件不受影响） */}
-      <div className="lib-vw__body" aria-hidden={!visionWidgetOpen}>
+          <span className={"lib-vw__dot" + dotCls} aria-hidden="true" />
+          <span className={"lib-vw__text" + (allDoneOk ? " is-ok" : "")}>
+            {pillText}
+          </span>
+          {jobKind === "analysis" && (
+            <button
+              type="button"
+              className="lib-vw__icon-btn"
+              title={analysis.paused ? "继续分析" : "暂停分析"}
+              aria-label={analysis.paused ? "继续分析" : "暂停分析"}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (analysis.paused) resumeAnalysis();
+                else pauseAnalysis();
+              }}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                {analysis.paused ? (
+                  <path d="M8 5v14l11-7z" />
+                ) : (
+                  <>
+                    <rect x="6" y="4" width="4" height="16" rx="1" />
+                    <rect x="14" y="4" width="4" height="16" rx="1" />
+                  </>
+                )}
+              </svg>
+            </button>
+          )}
+          {running && (
+            <button
+              type="button"
+              className="lib-vw__icon-btn"
+              title="中止（已完成条目不会重跑）"
+              aria-label="中止识图"
+              onClick={(e) => {
+                e.stopPropagation();
+                abortVisionQueue();
+              }}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="5" y="5" width="14" height="14" rx="2" />
+              </svg>
+            </button>
+          )}
+          {!embedded && (
+            <svg
+              className={"lib-vw__chevron" + (visionWidgetOpen ? " is-up" : "")}
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          )}
+        </div>
+        {/* Expressive 粗圆角进度轨 */}
+        <div className="lib-vw__bar">
+          <span
+            className={allDoneOk ? "is-ok" : ""}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        {jobKind !== null && jobDetail && (
+          <div className="lib-vw__job">
+            <span className="lib-vw__job-text" title={jobDetail}>
+              {jobDetail}
+            </span>
+            {jobKind === "analysis" && (
+              <button
+                type="button"
+                className="lib-vw__text-btn"
+                onClick={analysis.paused ? resumeAnalysis : pauseAnalysis}
+              >
+                {analysis.paused ? "继续" : "暂停"}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* body：嵌入式侧栏常开，队列/确认/缺口放入独立 M3 分组卡 */}
+      <div className="lib-vw__body" aria-hidden={!embedded && !visionWidgetOpen}>
         <div className="lib-vw__body-clip">
           <div className="lib-vw__body-inner">
-            {/* 图库任务进度（扫描 / 分析；2026-10-24 从工具栏读数迁入）：收起态看 header
-                短读数 + 贴底细条，展开态在这里看全文（速度/预计剩余/失败数）并能停/继续。
-                扫描不提供暂停：后台重扫不支持（store.ts rescan 注释） */}
-            {jobKind !== null && (
-              <div className="lib-vw__job">
-                <span className="lib-vw__job-text" title={jobDetail}>
-                  {jobDetail}
+            <section className="lib-m3-card lib-vw__queue-card">
+              <div className="lib-m3-card__head">
+                <span className="lib-m3-card__title">
+                  {gapResult !== null
+                    ? "缺口扫描结果"
+                    : queueConfirm !== null
+                      ? "待确认队列"
+                      : "云端识图队列"}
                 </span>
-                {jobKind === "analysis" && (
-                  <button
-                    type="button"
-                    className="lib-vw__text-btn"
-                    onClick={analysis.paused ? resumeAnalysis : pauseAnalysis}
-                  >
-                    {analysis.paused ? "继续" : "暂停"}
-                  </button>
-                )}
+                <span className="lib-m3-badge">
+                  {visionCount}/{items.length}
+                </span>
               </div>
-            )}
             {/* M3.5.3.5 扫描缺口结果视图：缺口视图时替换常态内容（任务/操作区），
                 底部按钮「全部入队 + 返回」；foot「关闭」仍常显 */}
             {gapResult === null ? (
@@ -690,7 +712,7 @@ export function VisionWidget() {
                   </button>
                   <button
                     type="button"
-                    className="lib-vw__action"
+                    className="lib-vw__action lib-vw__action--ghost"
                     onClick={clearVisionBatchRequest}
                   >
                     取消
@@ -779,7 +801,7 @@ export function VisionWidget() {
                   </button>
                   <button
                     type="button"
-                    className="lib-vw__action"
+                    className="lib-vw__action lib-vw__action--ghost"
                     onClick={() => {
                       setExcludedIds(new Set());
                       cancelVisionLaunch();
@@ -791,7 +813,7 @@ export function VisionWidget() {
               ) : running ? (
                 <button
                   type="button"
-                  className="lib-vw__action lib-vw__action--primary"
+                  className="lib-vw__action lib-vw__action--danger"
                   onClick={abortVisionQueue}
                 >
                   中止识图
@@ -938,16 +960,13 @@ export function VisionWidget() {
                     type="button"
                     className="lib-vw__action lib-vw__action--primary"
                     disabled={gapResult.gaps.length === 0}
-                    style={
-                      gapResult.gaps.length === 0 ? { opacity: 0.45 } : undefined
-                    }
                     onClick={handleGapEnqueue}
                   >
                     全部入队
                   </button>
                   <button
                     type="button"
-                    className="lib-vw__action"
+                    className="lib-vw__action lib-vw__action--ghost"
                     onClick={handleGapBack}
                   >
                     返回
@@ -955,12 +974,19 @@ export function VisionWidget() {
                 </div>
               </>
               )}
-            {/* 本地二次元角色小模型快捷条（零云端费用，独立于云端 VLM 识图队列） */}
+            </section>
+            {/* 本地二次元角色小模型独立分组卡（零云端费用，独立于云端 VLM 识图队列） */}
             {items.length > 0 && (
-              <div className="lib-vw__tagger">
+              <section className="lib-m3-card lib-vw__tagger">
+                <div className="lib-m3-card__head">
+                  <span className="lib-m3-card__title">本地角色识别</span>
+                  <span className="lib-m3-badge">
+                    {taggerDoneCount}/{items.length}
+                  </span>
+                </div>
                 <div className="lib-vw__tagger-info">
-                  <span>
-                    角色识别 {taggerDoneCount}/{items.length}
+                  <span className="lib-vw__tagger-meta">
+                    Camie Tagger v2 · 零费用
                     {tagger.running && tagger.activeEp
                       ? ` · ${tagger.activeEp.toUpperCase()}`
                       : ""}
@@ -1004,22 +1030,23 @@ export function VisionWidget() {
                     {tagger.currentPath.split("/").pop()}（已命中 {tagger.tagged} 张）
                   </div>
                 )}
+              </section>
+            )}
+            {!embedded && (
+              <div className="lib-vw__foot">
+                <button
+                  type="button"
+                  className="lib-vw__text-btn"
+                  title="关闭识图小窗"
+                  onClick={() => {
+                    if (visionPending) cancelVisionLaunch();
+                    else dismissVisionWidget();
+                  }}
+                >
+                  关闭
+                </button>
               </div>
             )}
-            <div className="lib-vw__foot">
-              {/* M3.5.3.4：foot 设置入口移除（设置由工具栏齿轮进入），foot 只留「关闭」 */}
-              <button
-                type="button"
-                className="lib-vw__text-btn"
-                title="关闭识图小窗"
-                onClick={() => {
-                  if (visionPending) cancelVisionLaunch();
-                  else dismissVisionWidget();
-                }}
-              >
-                关闭
-              </button>
-            </div>
             {/* 范围菜单：portal 到 body（.lib-vw 含 backdrop-filter + overflow:hidden，
                 会裁切 fixed 后代）——下拉（选项在主钮下方），视觉沿用既有玻璃浮层 menu 类 */}
             {retryMenuOpen &&
@@ -1134,7 +1161,11 @@ function QueueConfirmView({
         >
           {confirmText}
         </button>
-        <button type="button" className="lib-vw__action" onClick={onCancel}>
+        <button
+          type="button"
+          className="lib-vw__action lib-vw__action--ghost"
+          onClick={onCancel}
+        >
           取消
         </button>
       </div>

@@ -338,8 +338,10 @@ const CLEARED_SEARCH = {
   starredOnly: false,
   folderScope: null as string | null,
   filterOpen: false,
-  /** 文件夹树左侧浮层：切库/清空全部时一并收起（2026-10-17 从高级筛选迁出） */
+  /** 左侧整合侧栏开关（文件夹树 + 识图/任务状态；默认打开先显示文件夹） */
   folderDrawerOpen: false,
+  /** 左侧整合侧栏当前标签页 */
+  sidebarTab: "folders" as "folders" | "vision",
   /** 搜索框聚焦态：聚焦时工具栏不收起，保证输入中搜索栏保持伸出（M3.4 修复 2026-08） */
   searchFocused: false,
   pendingDetailId: null as string | null,
@@ -498,8 +500,10 @@ interface LibraryState {
   /** 跨库结果内存态（PR-007：CrossResults 计算写入；不持久化、不进复位快照） */
   cross: CrossState;
   filterOpen: boolean;
-  /** 文件夹树左侧浮层开关（贴左缘静止 1s 自动弹出；见 components/FolderDrawer.tsx） */
+  /** 左侧整合侧栏开关（文件夹树 + 识图/任务状态；见 components/FolderDrawer.tsx） */
   folderDrawerOpen: boolean;
+  /** 左侧整合侧栏当前标签页（默认 "folders"，可切到 "vision"） */
+  sidebarTab: "folders" | "vision";
   /** 搜索框聚焦态：true 时工具栏不收起（M3.4 修复 2026-08） */
   searchFocused: boolean;
   /** 跨库点击后待打开的详情（切库扫描完成后自动开） */
@@ -588,7 +592,8 @@ interface LibraryState {
   setFolderScope: (scope: string | null) => void;
   setCrossLibrary: (on: boolean) => void;
   setFilterOpen: (open: boolean) => void;
-  setFolderDrawerOpen: (open: boolean) => void;
+  setFolderDrawerOpen: (open: boolean, tab?: "folders" | "vision") => void;
+  setSidebarTab: (tab: "folders" | "vision") => void;
   setSearchFocused: (focused: boolean) => void;
   clearSearchAndFilters: () => void;
   setPendingDetailId: (id: string | null) => void;
@@ -1964,7 +1969,12 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     set({ crossLibrary: on });
   },
   setFilterOpen: (open) => set({ filterOpen: open }),
-  setFolderDrawerOpen: (open) => set({ folderDrawerOpen: open }),
+  setFolderDrawerOpen: (open, tab) =>
+    set((s) => ({
+      folderDrawerOpen: open,
+      sidebarTab: tab ?? (open ? "folders" : s.sidebarTab),
+    })),
+  setSidebarTab: (tab) => set({ sidebarTab: tab }),
   setSearchFocused: (focused) => set({ searchFocused: focused }),
   /** 清空检索/筛选（含以图搜图态与其 objectURL 回收） */
   clearSearchAndFilters: () =>
@@ -2196,6 +2206,8 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       selectMode: false,
       selectedIds: new Set<string>(),
       visionWidgetOpen: true,
+      folderDrawerOpen: true,
+      sidebarTab: "vision",
     });
   },
 
