@@ -5,14 +5,10 @@
   justify-content: space-between;
   height: var(--topbar-h);
   padding: 0 var(--space-4);
-  background: var(--bg-panel);
+  background: var(--chrome);
   border-bottom: 1px solid var(--line);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
   user-select: none;
-  transition:
-    background-color var(--motion-base),
-    border-color var(--motion-base);
+  transition: background-color var(--motion-base);
 }
 
 .topbar__group {
@@ -23,44 +19,188 @@
 }
 
 .topbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--font-display);
   font-size: var(--text-lg);
-  letter-spacing: 0.02em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text-1);
   white-space: nowrap;
 }
 
-.topbar__divider {
-  width: 1px;
-  height: 20px;
-  background: var(--line);
+.topbar__mark {
+  flex: none;
+  color: var(--text-1);
+}
+
+.topbar__mark-ring {
+  fill: var(--chrome);
+}
+
+.topbar__mark-shutter {
+  fill: var(--btn-primary-bg);
 }
 
 .topbar__nav {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
   height: 100%;
+  margin-left: var(--space-3);
 }
 
 .topbar__nav-item {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
-  height: 100%;
-  padding: 0 var(--space-3);
-  font-size: var(--text-sm);
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  white-space: nowrap;
   color: var(--text-2);
-  border-bottom: 2px solid transparent;
-  transition: color var(--motion-fast);
+  transition:
+    color var(--motion-fast),
+    background-color var(--motion-fast);
 }
 
-.topbar__nav-item:hover {
+.topbar__nav-item:hover:not(.is-active) {
   color: var(--text-1);
+  background: var(--accent-weak);
+}
+
+.topbar__nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 当前页（design.md §10.5）：荧光小图形在最下，磨砂玻璃盖住大部分，只在右上角露一条边。
+   各层分别淡入，不套带 opacity 的外壳：那样玻璃会取不到顶栏的灰底 */
+.topbar__tab-mark {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: -1;
+  overflow: visible;
+  pointer-events: none;
+  animation: topbar-mark-in var(--motion-base);
+}
+
+.topbar__tab-blur,
+.topbar__tab-frost,
+.topbar__tab-glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: topbar-glass-in var(--motion-base);
+}
+
+/* 整块轻模糊；文字下面再叠一层重模糊，到右端渐隐，刻度和缺口才认得出 */
+.topbar__tab-blur {
+  -webkit-backdrop-filter: var(--tab-blur);
+  backdrop-filter: var(--tab-blur);
+}
+
+.topbar__tab-frost {
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  -webkit-mask: linear-gradient(97deg, #000 62%, transparent 86%);
+  mask: linear-gradient(97deg, #000 62%, transparent 86%);
+}
+
+.topbar__tab-glass {
+  background: var(--tab-bg);
+  box-shadow: var(--tab-edge);
+}
+
+.topbar__stop-hi {
+  stop-color: var(--tab-mark-hi);
+}
+
+.topbar__stop-mid {
+  stop-color: var(--tab-mark-mid);
+}
+
+.topbar__stop-lo {
+  stop-color: var(--tab-mark-lo);
+}
+
+.topbar__mark-lime {
+  fill: url("#topbar-tab-lime");
+}
+
+.topbar__mark-lime.is-rounded {
+  stroke: url("#topbar-tab-lime");
+  stroke-width: 1.6;
+}
+
+.topbar__mark-fold {
+  fill: var(--tab-mark-fold);
+}
+
+.topbar__mark-hill {
+  fill: var(--tab-mark-hill);
+}
+
+/* 相片里的太阳与月牙：各主题只显示一个，另一个的颜色是透明 */
+.topbar__mark-sun {
+  fill: var(--tab-mark-sun);
+}
+
+.topbar__mark-moon {
+  fill: var(--tab-mark-moon);
+  stroke: var(--tab-mark-moon);
+  stroke-width: 0.6;
+}
+
+.topbar__mark-slice {
+  fill: var(--tab-mark-slice);
+}
+
+.topbar__mark-slice.is-rounded {
+  stroke: var(--tab-mark-slice);
+  stroke-width: 1.8;
+}
+
+.topbar__mark-times {
+  stroke: var(--tab-mark-lo);
+}
+
+.topbar__mark-two {
+  stroke: url("#topbar-tab-lime");
+}
+
+@keyframes topbar-mark-in {
+  from {
+    opacity: 0;
+    transform: translate(-8px, 6px);
+  }
+}
+
+@keyframes topbar-glass-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar__tab-mark,
+  .topbar__tab-blur,
+  .topbar__tab-frost,
+  .topbar__tab-glass {
+    animation: none;
+  }
 }
 
 .topbar__nav-item.is-active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--tab-fg);
+  font-weight: 600;
 }
 
 .topbar__service {
@@ -68,7 +208,7 @@
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-xs);
-  color: var(--text-3);
+  color: var(--text-2);
   white-space: nowrap;
 }
 
@@ -118,9 +258,9 @@
 .topbar__icon-btn {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
   color: var(--text-2);
   transition:
     color var(--motion-fast),
@@ -129,5 +269,22 @@
 
 .topbar__icon-btn:hover {
   color: var(--text-1);
-  background: var(--bg-elevated);
+  background: var(--btn-subtle-hover);
+}
+
+/* 窄窗口：先收起品牌字和服务状态文案（读屏仍可读到），页签始终保持一行 */
+@media (max-width: 920px) {
+  .topbar__brand,
+  .topbar__service {
+    gap: 0;
+    font-size: 0;
+  }
+
+  .topbar__nav {
+    margin-left: 0;
+  }
+
+  .topbar__nav-item {
+    padding: 0 var(--space-3);
+  }
 }

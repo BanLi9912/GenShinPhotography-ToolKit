@@ -34,7 +34,7 @@ function pickPackage(files: FileList | null): File | null {
     return null;
   }
   if (!name.endsWith(".zip") && !name.endsWith(".eaglepack")) {
-    toast("可导入 .zip 分享包或 Eagle 的 .eaglepack。往图库里加图片：把图片放进图库文件夹后点「重新扫描」");
+    toast("可导入 .zip 分享包或 Eagle 的 .eaglepack。往图库里加图片：把图片放进图库文件夹，再点工具栏左边的图库名选「重新扫描」");
     return null;
   }
   return file;

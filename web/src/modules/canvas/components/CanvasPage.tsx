@@ -25,6 +25,7 @@ import { updateConnectorsLiveQuick } from "../connectorLive";
 import { nodeWorldBox as calcWorldBox, type Box } from "../connectorGeometry";
 import { LIBRARY_DRAG_MIME, getLibraryItemFile } from "../../library/api";
 import { parseDragPayload } from "../../library/sendOut";
+import { PrintScene } from "../../../ui/PrintScene";
 import { toast } from "../../../ui/toast";
 import { ConnectorNode } from "./ConnectorNode";
 import { ConnectionToolbar } from "./ConnectionToolbar";
@@ -167,6 +168,7 @@ export function CanvasPage() {
   const [size, setSize] = useState<{ width: number; height: number } | null>(
     null,
   );
+  const [hydrated, setHydrated] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [panning, setPanning] = useState(false);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
@@ -192,7 +194,7 @@ export function CanvasPage() {
 
   // Transformer 描边/手柄与框选颜色（canvas 绘制，经 token 桥接，随主题切换）
   const accent = useCssToken("--accent", "#8c6d1f");
-  const anchorFill = useCssToken("--bg-elevated", "#ffffff");
+  const anchorFill = useCssToken("--bg-panel", "#ffffff");
 
   // 单选时的唯一选中元素：缩放/旋转手柄与悬浮工具条只在单选出现
   const selectedElements = elements.filter((e) => selectedIds.includes(e.id));
@@ -278,7 +280,13 @@ export function CanvasPage() {
 
   // 自动保存 + 会话恢复（任务 1.5）：启动读回上次画板，之后变更 1s 防抖落盘（幂等）
   useEffect(() => {
-    startCanvasPersistence();
+    let alive = true;
+    void startCanvasPersistence().then(() => {
+      if (alive) setHydrated(true);
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // 空格平移：按住进入平移态；松开或窗口失焦立即结束（含进行中的拖拽）
@@ -1034,6 +1042,18 @@ export function CanvasPage() {
             )}
           </Layer>
         </Stage>
+      )}
+      {/* 空画布引导：读回上次画板之后才判断，避免有内容时闪一下；不拦任何指针事件 */}
+      {hydrated && elements.length === 0 && tool !== "text" && (
+        <div className="ystk-empty canvas-page__empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="canvas" />
+            <h2 className="ystk-empty__title">把照片贴上来</h2>
+            <p className="ystk-empty__hint">
+              拖入图片或按 Ctrl+V 粘贴，双击空白处写字
+            </p>
+          </div>
+        </div>
       )}
       {editingElement?.type === "text" && (
         <TextEditor element={editingElement} />

@@ -29,6 +29,7 @@ import { registerVisionDevHooks } from "../vision/devhooks";
 import { saveVisionGlobal } from "../vision/settings";
 import { scanLibraryGaps } from "../vision/gapScan";
 import { confirmDialog } from "../../../ui/confirm";
+import { PrintScene } from "../../../ui/PrintScene";
 import { toast } from "../../../ui/toast";
 import { BatchPanel } from "./BatchPanel";
 import { CrossHint, CrossResults } from "./CrossResults";
@@ -36,6 +37,7 @@ import { DetailView } from "./DetailView";
 import { FilterBar } from "./FilterBar";
 import { FolderDrawer } from "./FolderDrawer";
 import { LibraryQuickList } from "./LibraryQuickList";
+import { LibraryMenu } from "./LibraryMenu";
 import { OverviewGrid } from "./OverviewGrid";
 import { RefineBar, type ActiveCameraFilter } from "./RefineBar";
 import { CharacterRescueModal } from "./CharacterRescueModal";
@@ -201,25 +203,6 @@ declare global {
   }
 }
 
-function FolderIcon() {
-  return (
-    <svg
-      className="lib-empty__icon"
-      width="40"
-      height="40"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-    </svg>
-  );
-}
-
 /** 图库页：各状态页 + 分享包拖入区（拖入区挂在所有状态之外，未绑定时也能拖） */
 export function LibraryPage() {
   return (
@@ -232,7 +215,6 @@ export function LibraryPage() {
 
 function LibraryPageBody() {
   const phase = useLibraryStore((s) => s.phase);
-  const libraries = useLibraryStore((s) => s.libraries);
   const current = useLibraryStore((s) => s.current);
   const diagNote = useLibraryStore((s) => s.diagNote);
   /** PR-007：跨库命中数（逐库带库名，与当前库命中并同一行显示） */
@@ -240,12 +222,9 @@ function LibraryPageBody() {
   const items = useLibraryStore((s) => s.items);
   const scan = useLibraryStore((s) => s.scan);
   const settingsOpen = useLibraryStore((s) => s.settingsOpen);
-  const setSettingsOpen = useLibraryStore((s) => s.setSettingsOpen);
   const init = useLibraryStore((s) => s.init);
   const bindNewLibrary = useLibraryStore((s) => s.bindNewLibrary);
-  const switchTo = useLibraryStore((s) => s.switchTo);
   const unbind = useLibraryStore((s) => s.unbind);
-  const rescan = useLibraryStore((s) => s.rescan);
   const pauseScan = useLibraryStore((s) => s.pauseScan);
   const resumeScan = useLibraryStore((s) => s.resumeScan);
   const sortKey = useLibraryStore((s) => s.sortKey);
@@ -305,6 +284,8 @@ function LibraryPageBody() {
   /** 还原定位期间隐藏网格（visibility）：避免用户看到"先画顶部再跳" */
   const [scrollBusy, setScrollBusy] = useState(false);
   const [mouseAtTop, setMouseAtTop] = useState(false);
+  /** 工具栏上开着的小浮层（同一时刻只开一个）；开着时工具栏不收起 */
+  const [openMenu, setOpenMenu] = useState<"library" | "temp" | null>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [panelMounted, setPanelMounted] = useState(false);
   const [panelLeaving, setPanelLeaving] = useState(false);
@@ -324,7 +305,6 @@ function LibraryPageBody() {
     index: number;
   } | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const gearRef = useRef<HTMLButtonElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const panelLeaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detailLeaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1118,7 +1098,7 @@ function LibraryPageBody() {
     if (phase !== "ready") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector(".lib-detail__card.is-editing")) return;
+      if (document.querySelector(".lib-detail__section.is-editing")) return;
       const st = useLibraryStore.getState();
       if (st.selectedIds.size > 0) st.clearSelection();
       else if (st.selectMode) st.setSelectMode(false);
@@ -1184,11 +1164,11 @@ function LibraryPageBody() {
   if (phase === "unsupported") {
     return (
       <div className="lib-page">
-        <div className="lib-empty">
-          <div className="lib-empty__card">
-            <FolderIcon />
-            <h2 className="lib-empty__title">当前浏览器不支持本地文件夹绑定</h2>
-            <p className="lib-empty__hint">
+        <div className="ystk-empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="library" />
+            <h2 className="ystk-empty__title">当前浏览器不支持本地文件夹绑定</h2>
+            <p className="ystk-empty__hint">
               需要 Chromium 系浏览器（如 Chrome / Edge）。
             </p>
           </div>
@@ -1200,22 +1180,22 @@ function LibraryPageBody() {
   if (phase === "need-permission") {
     return (
       <div className="lib-page">
-        <div className="lib-empty">
-          <div className="lib-empty__card">
-            <FolderIcon />
-            <h2 className="lib-empty__title">需要重新授权</h2>
-            <p className="lib-empty__hint">
+        <div className="ystk-empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="library" />
+            <h2 className="ystk-empty__title">需要重新授权</h2>
+            <p className="ystk-empty__hint">
               浏览器需要重新授权才能访问「{current?.name}」文件夹。
             </p>
             <button
               type="button"
-              className="lib-empty__btn lib-empty__btn--primary"
+              className="ystk-btn ystk-btn--primary"
               onClick={() => current && void bindNewLibrary(current.libraryId)}
             >
               重新授权并选择原目录
             </button>
             {diagNote && (
-              <p className="lib-empty__aside lib-empty__diag">诊断：{diagNote}</p>
+              <p className="ystk-empty__aside lib-empty__diag">诊断：{diagNote}</p>
             )}
             <LibraryQuickList />
           </div>
@@ -1227,24 +1207,24 @@ function LibraryPageBody() {
   if (phase === "missing") {
     return (
       <div className="lib-page">
-        <div className="lib-empty">
-          <div className="lib-empty__card">
-            <FolderIcon />
-            <h2 className="lib-empty__title">图库目录不可访问</h2>
-            <p className="lib-empty__hint">
+        <div className="ystk-empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="library" />
+            <h2 className="ystk-empty__title">图库目录不可访问</h2>
+            <p className="ystk-empty__hint">
               找不到「{current?.name ?? ""}」的文件夹（可能已被移动、重命名或断开）。
               重新定位到该文件夹的新位置可保留索引与标签；无法找回时也可移除该绑定。
             </p>
             <button
               type="button"
-              className="lib-empty__btn lib-empty__btn--primary"
+              className="ystk-btn ystk-btn--primary"
               onClick={() => current && void bindNewLibrary(current.libraryId)}
             >
               重新定位目录
             </button>
             <button
               type="button"
-              className="lib-empty__btn"
+              className="ystk-btn"
               onClick={() => {
                 if (!current) return;
                 void confirmDialog({
@@ -1272,23 +1252,23 @@ function LibraryPageBody() {
   if (phase === "unbound") {
     return (
       <div className="lib-page">
-        <div className="lib-empty">
-          <div className="lib-empty__card">
-            <FolderIcon />
-            <h2 className="lib-empty__title">绑定本地文件夹开始建立图库</h2>
-            <p className="lib-empty__hint">
+        <div className="ystk-empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="library" />
+            <h2 className="ystk-empty__title">绑定本地文件夹开始建立图库</h2>
+            <p className="ystk-empty__hint">
               索引随文件夹走（.ystk/），不会移动或修改你的图片。
             </p>
             <button
               type="button"
-              className="lib-empty__btn lib-empty__btn--primary"
+              className="ystk-btn ystk-btn--primary"
               onClick={() => void bindNewLibrary()}
             >
               绑定本地文件夹
             </button>
-            <p className="lib-empty__aside">也可拖入 .zip 或 .eaglepack 导入</p>
+            <p className="ystk-empty__aside">也可拖入 .zip 或 .eaglepack 导入</p>
             {diagNote && (
-              <p className="lib-empty__aside lib-empty__diag">诊断：{diagNote}</p>
+              <p className="ystk-empty__aside lib-empty__diag">诊断：{diagNote}</p>
             )}
             <LibraryQuickList
               onRemove={(lib) => {
@@ -1318,9 +1298,9 @@ function LibraryPageBody() {
         : 0;
     return (
       <div className="lib-page">
-        <div className="lib-empty">
-          <div className="lib-empty__card">
-            <h2 className="lib-empty__title">
+        <div className="ystk-empty">
+          <div className="ystk-empty__body">
+            <h2 className="ystk-empty__title">
               {phase === "binding" || phase === "idle"
                 ? "正在准备图库…"
                 : `正在扫描「${current?.name ?? ""}」`}
@@ -1349,13 +1329,13 @@ function LibraryPageBody() {
                 {scan.paused ? (
                   <button
                     type="button"
-                    className="lib-empty__btn lib-empty__btn--primary"
+                    className="ystk-btn ystk-btn--primary"
                     onClick={resumeScan}
                   >
                     继续
                   </button>
                 ) : (
-                  <button type="button" className="lib-empty__btn" onClick={pauseScan}>
+                  <button type="button" className="ystk-btn" onClick={pauseScan}>
                     暂停
                   </button>
                 )}
@@ -1373,7 +1353,12 @@ function LibraryPageBody() {
   // 搜索框聚焦期间不收起（M3.4 修复 2026-08：点击搜索框输入时搜索栏保持伸出）
   // （2026-08 用户反馈两轮：24px 太敏感点不到高级筛选 → 120px → 定稿 100px）
   const toolbarCollapsed =
-    !filterOpen && !settingsOpen && !searchFocused && scrollTop >= 100 && !mouseAtTop;
+    !filterOpen &&
+    !settingsOpen &&
+    openMenu === null &&
+    !searchFocused &&
+    scrollTop >= 100 &&
+    !mouseAtTop;
 
   return (
     <div className="lib-page" ref={pageRef}>
@@ -1381,30 +1366,25 @@ function LibraryPageBody() {
         ref={toolbarRef}
         className={"lib-toolbar" + (toolbarCollapsed ? " is-collapsed" : "")}
       >
-        <div className="lib-toolbar__row">
-          <div className="lib-toolbar__info">
-            <span className="lib-toolbar__name">{current?.name ?? "参考图库"}</span>
-            <span className="lib-toolbar__count">
-              {current?.itemCount ?? 0} 张
-            </span>
-          </div>
-          <div className="lib-toolbar__actions">
-            {/* 2026-10-24 用户口径：工具栏**不放任何动态读数**（扫描/分析进度随数字跳动会改
-                导航栏宽度、把右侧按钮挤得左右漂移）——扫描/分析进度已迁到右下角识图小窗
-                （见 VisionWidget），工具栏只留静态控件 */}
-            <button
-              type="button"
-              className={
-                "lib-toolbar__btn" + (selectMode ? " lib-toolbar__btn--primary" : "")
-              }
-              title="多选模式（Ctrl+点击图片也可进入）"
-              onClick={() => setSelectMode(!selectMode)}
-            >
-              多选
-            </button>
+        {/* 三组：图库（低频管理，收进菜单）/ 找图（SearchBar）/ 浏览（排序、多选）。
+            2026-10-24 用户口径：工具栏**不放任何动态读数**——扫描/分析进度在识图小窗
+            （见 VisionWidget），工具栏只留静态控件 */}
+        <LibraryMenu
+          open={openMenu === "library"}
+          onOpenChange={(on) => setOpenMenu(on ? "library" : null)}
+        />
+        <span className="lib-toolbar__sep" aria-hidden="true" />
+        <SearchBar
+          tempOpen={openMenu === "temp"}
+          onTempOpenChange={(on) => setOpenMenu(on ? "temp" : null)}
+        />
+        <span className="lib-toolbar__sep" aria-hidden="true" />
+        <div className="lib-toolbar__view">
+          <span className="lib-toolbar__sort">
             <select
-              className="lib-toolbar__select"
+              className="lib-toolbar__sort-key"
               aria-label="排序方式"
+              title="排序方式"
               value={sortKey}
               onChange={(e) => setSort(e.target.value as SortKey, sortDir)}
             >
@@ -1415,54 +1395,14 @@ function LibraryPageBody() {
             </select>
             <button
               type="button"
-              className="lib-toolbar__btn"
+              className="lib-toolbar__sort-dir"
+              aria-label={sortDir === "asc" ? "升序，点击改为降序" : "降序，点击改为升序"}
               title={sortDir === "asc" ? "升序" : "降序"}
-              onClick={() =>
-                setSort(sortKey, sortDir === "asc" ? "desc" : "asc")
-              }
-            >
-              {sortDir === "asc" ? "↑" : "↓"}
-            </button>
-            <select
-              className="lib-toolbar__select"
-              aria-label="切换图库"
-              value={current?.libraryId ?? ""}
-              onChange={(e) => void switchTo(e.target.value)}
-            >
-              {libraries.map((lib) => (
-                <option key={lib.libraryId} value={lib.libraryId}>
-                  {lib.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="lib-toolbar__btn"
-              onClick={() => void rescan()}
-            >
-              重新扫描
-            </button>
-            <button
-              type="button"
-              className="lib-toolbar__btn lib-toolbar__btn--primary"
-              onClick={() => void bindNewLibrary()}
-            >
-              绑定新图库
-            </button>
-            <button
-              ref={gearRef}
-              type="button"
-              className={
-                "lib-toolbar__btn lib-toolbar__btn--gear" +
-                (settingsOpen ? " is-active" : "")
-              }
-              aria-label="识图设置"
-              title="识图设置"
-              onClick={() => setSettingsOpen(!settingsOpen)}
+              onClick={() => setSort(sortKey, sortDir === "asc" ? "desc" : "asc")}
             >
               <svg
-                width="13"
-                height="13"
+                width="15"
+                height="15"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -1471,13 +1411,21 @@ function LibraryPageBody() {
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+                <path d={sortDir === "asc" ? "M4 6h6M4 12h8M4 18h11" : "M4 6h11M4 12h8M4 18h6"} />
+                <path d={sortDir === "asc" ? "M19 20V8m-3 3 3-3 3 3" : "M19 4v12m-3-3 3 3 3-3"} />
               </svg>
             </button>
-          </div>
+          </span>
+          <button
+            type="button"
+            className={"lib-toolbar__quiet" + (selectMode ? " is-on" : "")}
+            aria-pressed={selectMode}
+            title="多选模式（Ctrl+点击图片也可进入）"
+            onClick={() => setSelectMode(!selectMode)}
+          >
+            多选
+          </button>
         </div>
-        <SearchBar />
       </div>
       <FilterBar />
       {/* 整合侧栏：合并文件夹树 + 识图/任务状态（默认展开先显示文件夹，可切换页签与固定） */}
@@ -1508,8 +1456,16 @@ function LibraryPageBody() {
         onToggleCameraFilter={handleToggleCameraFilter}
       />
       {searchActive && gridItems.length === 0 ? (
-        <div className="lib-search__empty">
-          {imageQuery ? IMAGE_QUERY_EMPTY_HINT : "没有匹配的图片"}
+        <div className="ystk-empty lib-search__empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="library" size="sm" />
+            <h2 className="ystk-empty__title">没有找到匹配的图片</h2>
+            <p className="ystk-empty__hint">
+              {imageQuery
+                ? IMAGE_QUERY_EMPTY_HINT
+                : "换个说法、减少筛选条件，或把温度调高一档再试"}
+            </p>
+          </div>
         </div>
       ) : (
       <>

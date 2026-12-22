@@ -13,15 +13,12 @@
   scroll-padding-top: calc(var(--topbar-h) + var(--space-4));
 }
 
-/* ---- 顶栏（sticky，玻璃） ---- */
+/* ---- 顶栏（sticky，与应用顶栏同色） ---- */
 .help-top {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--bg-elevated);
-  border-bottom: 1px solid var(--line);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: var(--chrome);
 }
 
 /* ---- 顶栏：模块切换标签条（2026-09-15 用户口径：整行换成模块名，点击切换说明书） ---- */
@@ -39,9 +36,9 @@
 
 .help-tab {
   flex: none;
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
+  padding: 6px var(--space-4);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-md);
   color: var(--text-2);
   white-space: nowrap;
   transition:
@@ -56,8 +53,8 @@
 
 /* 当前所在的说明书：与目录项 hover 态同一套观感，靠字重 + 底色区分 */
 .help-tab.is-active {
-  background: var(--accent-weak);
-  color: var(--accent);
+  background: var(--select-bg);
+  color: var(--select-fg);
   font-weight: 600;
 }
 
@@ -93,6 +90,7 @@
   margin: var(--space-1) 0 var(--space-2);
   font-family: var(--font-display);
   font-size: var(--text-2xl);
+  font-weight: 600;
   color: var(--text-1);
 }
 

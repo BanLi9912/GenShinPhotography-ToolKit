@@ -1,5 +1,6 @@
 import type { ModuleInfo } from "../modules";
-import "./ModulePlaceholder.css";
+import { PrintScene } from "../../ui/PrintScene";
+import type { PrintSceneName } from "../../ui/PrintScene";
 
 /**
  * 模块空状态占位页（§6.4：不允许大白屏）。
@@ -7,12 +8,12 @@ import "./ModulePlaceholder.css";
  */
 export function ModulePlaceholder({ module }: { module: ModuleInfo }) {
   return (
-    <section className="module-placeholder">
-      <span className="module-placeholder__code">{module.code}</span>
-      <h1 className="module-placeholder__name">{module.name}</h1>
-      <span className="module-placeholder__rule" aria-hidden="true" />
-      <p className="module-placeholder__tagline">{module.tagline}</p>
-      <p className="module-placeholder__hint">模块建设中</p>
+    <section className="ystk-empty">
+      <div className="ystk-empty__body">
+        <PrintScene scene={module.id as PrintSceneName} />
+        <h1 className="ystk-empty__title">{module.name}还在搭建</h1>
+        <p className="ystk-empty__hint">{module.tagline}</p>
+      </div>
     </section>
   );
 }

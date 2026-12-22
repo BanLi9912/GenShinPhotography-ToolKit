@@ -3,6 +3,7 @@ import { getOverlayImageUrl, openImageFile, openSampleImage, readLuma, readPixel
 import { MAX_ZOOM, MIN_ZOOM, useLabStore } from "../store";
 import type { OverlayTool } from "../store";
 import { sampleStroke } from "../strokeAnalysis";
+import { PrintScene } from "../../../ui/PrintScene";
 import { StrokeOverlay } from "./StrokeOverlay";
 
 /** 覆盖源标签映射 */
@@ -504,29 +505,30 @@ export function LabViewport({ panelRight, panelResizing }: { panelRight?: number
           </div>
         </>
       ) : (
-        <section className="lab-empty">
-          <div className="lab-empty__card">
-            <p className="lab-empty__title">打开图像开始分析</p>
-            <p className="lab-empty__hint">
+        <section className="ystk-empty">
+          <div className="ystk-empty__body">
+            <PrintScene scene="lab" />
+            <h2 className="ystk-empty__title">打开图像开始分析</h2>
+            <p className="ystk-empty__hint">
               直方图 / 主色板 / 检查视图 / 划线取色，分析结果全部归右栏
             </p>
-            <div className="lab-empty__actions">
+            <div className="ystk-empty__actions">
               <button
                 type="button"
-                className="lab-empty__btn lab-empty__btn--primary"
+                className="ystk-btn ystk-btn--primary"
                 onClick={() => fileInputRef.current?.click()}
               >
                 打开本地图片
               </button>
               <button
                 type="button"
-                className="lab-empty__btn"
+                className="ystk-btn"
                 onClick={() => openSampleImage()}
               >
                 加载示例图
               </button>
             </div>
-            <p className="lab-empty__drop">也可以直接把图片拖进本窗口，或 Ctrl+V 粘贴</p>
+            <p className="ystk-empty__aside">也可以直接把图片拖进本窗口，或 Ctrl+V 粘贴</p>
           </div>
         </section>
       )}

@@ -1,30 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, KeyboardEvent } from "react";
 import { runSuperRes, runTextureRestore } from "../engine";
+import { PrintScene } from "../../../ui/PrintScene";
 import { DENOISE_OPTIONS, useSuperResStore } from "../store";
 import type { CuganScale } from "../store";
 import { SuperResViewer } from "./SuperResViewer";
 import "./SuperResPage.css";
-
-function UploadIcon() {
-  return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <polyline points="17 8 12 3 7 8" />
-      <line x1="12" y1="3" x2="12" y2="15" />
-    </svg>
-  );
-}
 
 function MagicIcon() {
   return (
@@ -259,13 +240,8 @@ export function SuperResPage() {
 
   return (
     <section className="superres-page">
-      <header className="superres-page__header">
-        <span className="superres-page__code">SR</span>
-        <h1>图像超分</h1>
-      </header>
-
       <div className="superres-page__layout">
-        <section className="superres-card">
+        <section className="superres-card superres-card--source">
           <h2>原图</h2>
           {image ? (
             <>
@@ -278,14 +254,14 @@ export function SuperResPage() {
               <div className="superres-card__actions">
                 <button
                   type="button"
-                  className="superres-btn"
+                  className="ystk-btn"
                   onClick={() => inputRef.current?.click()}
                 >
                   更换图片
                 </button>
                 <button
                   type="button"
-                  className="superres-btn"
+                  className="ystk-btn"
                   onClick={removeImage}
                 >
                   移除
@@ -307,9 +283,11 @@ export function SuperResPage() {
               onDragLeave={() => setDragOver(false)}
               onDrop={onDrop}
             >
-              <UploadIcon />
-              <strong>拖入截图，或点击选择</strong>
-              <span>选择图片后点击「开始超分」 · 支持 PNG / JPG / WebP</span>
+              <PrintScene scene="superres" />
+              <strong className="ystk-empty__title">拖入截图，或点击选择</strong>
+              <span className="ystk-empty__aside">
+                选择图片后点击「开始超分」 · 支持 PNG / JPG / WebP
+              </span>
             </div>
           )}
           <input
@@ -321,7 +299,7 @@ export function SuperResPage() {
           />
         </section>
 
-        <section className="superres-card">
+        <section className="superres-card superres-card--settings">
           <h2>超分设置</h2>
           <div className="superres-options superres-options--mode">
             <button
@@ -464,7 +442,7 @@ export function SuperResPage() {
           </div>
           <button
             type="button"
-            className="superres-run"
+            className="ystk-btn ystk-btn--primary"
             disabled={!image || running}
             onClick={run}
           >
@@ -502,7 +480,7 @@ export function SuperResPage() {
                 )}
                 <button
                   type="button"
-                  className="superres-btn"
+                  className="ystk-btn"
                   onClick={cancel}
                 >
                   取消
@@ -535,7 +513,7 @@ export function SuperResPage() {
           </div>
           <div className="superres-card__actions">
             <a
-              className="superres-download"
+              className="ystk-btn"
               href={result.url}
               download={result.name}
             >
@@ -544,7 +522,7 @@ export function SuperResPage() {
             </a>
             <button
               type="button"
-              className="superres-btn"
+              className="ystk-btn"
               onClick={() => setResult(null)}
             >
               <ClearIcon />

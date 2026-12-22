@@ -302,3 +302,12 @@
   font-size: 11px;
   user-select: none;
 }
+
+/* ---- 空画布引导：浮在 Stage 上，不拦指针 ---- */
+
+.canvas-page__empty {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}

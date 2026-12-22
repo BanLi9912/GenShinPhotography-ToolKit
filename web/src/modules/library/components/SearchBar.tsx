@@ -1,15 +1,19 @@
 /**
- * M3.4 搜索行（悬浮工具栏岛第二行）：搜索框 + 150ms 防抖、补全下拉
- * （历史 + tag 语料）、标星筛选按钮、温度滑杆（0–5，档名点击循环
- * 精准→平衡→联想）、当前文件夹限定 chip（2026-10-17：文件夹树移到左侧浮层后，
- * 收起态靠这枚 chip 显示限定并可再打开浮层）、高级筛选按钮。
+ * 工具栏「找图」组：搜索框 + 标星 + 筛选。
+ *
+ * 搜索框是整条工具栏的主体，跟搜索范围有关的东西都收在框里：左边是当前文件夹限定
+ * （文件夹树在左侧浮层，见 FolderDrawer；点 chip 可再打开）和以图搜图的缩略图，右边是
+ * 温度。温度只对部分条件起作用（见 tempActive），不起作用时不显示。
+ * 输入 150ms 防抖，带补全下拉（历史 + tag 语料）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "../../../ui/toast";
 import { extractImageQueryFeatures } from "../search/imageQuery";
+import type { ColorFilter } from "../search/rank";
 import { getSuggestions, pushHistory } from "../search/suggest";
 import { useLibraryStore } from "../store";
+import { ToolbarPopover } from "./ToolbarPopover";
 
 /** 文件夹 chip 的图标（stroke 风格内联 SVG，不引图标库） */
 function FolderIcon() {
@@ -31,9 +35,25 @@ function FolderIcon() {
 }
 
 const TEMP_LABEL = ["精准", "精准", "平衡", "平衡", "联想", "联想"];
-const TEMP_CYCLE = [0, 3, 5];
+/** 三个档名各自对应的温度（点档名直接跳过去；3 是默认值） */
+const TEMP_STOPS = [
+  { value: 0, label: "精准" },
+  { value: 3, label: "平衡" },
+  { value: 5, label: "联想" },
+];
 
-export function SearchBar() {
+function colorCount(filter: ColorFilter | null): number {
+  if (!filter) return 0;
+  return filter.row.colors.length + filter.hi.colors.length + filter.lo.colors.length;
+}
+
+export function SearchBar({
+  tempOpen,
+  onTempOpenChange,
+}: {
+  tempOpen: boolean;
+  onTempOpenChange: (open: boolean) => void;
+}) {
   const items = useLibraryStore((s) => s.items);
   const searchQuery = useLibraryStore((s) => s.searchQuery);
   const setSearchQuery = useLibraryStore((s) => s.setSearchQuery);
@@ -51,10 +71,36 @@ export function SearchBar() {
   const setSearchFocused = useLibraryStore((s) => s.setSearchFocused);
   const starredOnly = useLibraryStore((s) => s.starredOnly);
   const setStarredOnly = useLibraryStore((s) => s.setStarredOnly);
+  /** 筛选面板里生效的条件数（面板收起后靠它提示还有条件；文件夹与标星另有显示） */
+  const filterCount = useLibraryStore(
+    (s) =>
+      s.activeTags.length +
+      s.toneFilter.length +
+      s.warmthFilter.length +
+      s.shotFilter.length +
+      s.angleFilter.length +
+      s.compositionFilter.length +
+      s.aspectFilter.length +
+      s.characterFilter.length +
+      s.copyrightFilter.length +
+      colorCount(s.colorFilter),
+  );
+  /** 温度此刻是否影响结果：文本 / 以图搜图 / 视觉逼近 / 标签 / 冷暖 / 取色（口径见 design.md §7.12） */
+  const tempActive = useLibraryStore(
+    (s) =>
+      s.searchQuery.trim() !== "" ||
+      s.imageQuery != null ||
+      s.refinePositiveIds.length > 0 ||
+      s.refineNegativeIds.length > 0 ||
+      s.activeTags.length > 0 ||
+      s.warmthFilter.length > 0 ||
+      colorCount(s.colorFilter) > 0,
+  );
   const [text, setText] = useState(searchQuery);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const tempRef = useRef<HTMLButtonElement | null>(null);
   /** 补全下拉定位基准（portal 挂 body，脱离工具栏 Backdrop Root，磨砂才对页面生效） */
   const fieldRef = useRef<HTMLDivElement | null>(null);
   const suggestRef = useRef<HTMLUListElement | null>(null);
@@ -168,25 +214,66 @@ export function SearchBar() {
     setOpen(false);
   };
 
-  const cycleTemp = () => {
-    const idx = TEMP_CYCLE.indexOf(temperature);
-    setTemperature(idx < 0 ? TEMP_CYCLE[0] : TEMP_CYCLE[(idx + 1) % TEMP_CYCLE.length]);
-  };
+  // 条件清空后温度按钮会消失，开着的浮层跟着关（否则工具栏会一直以为有浮层开着）
+  useEffect(() => {
+    if (tempOpen && !tempActive) onTempOpenChange(false);
+  }, [tempOpen, tempActive, onTempOpenChange]);
 
   return (
     <div className="lib-search" ref={wrapRef}>
       <div className="lib-search__field" ref={fieldRef}>
+        {/* label：点放大镜也聚焦输入框 */}
+        <label className="lib-search__icon" htmlFor="lib-search-input">
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="M16 16l4.5 4.5" />
+          </svg>
+        </label>
+        {folderScope != null && (
+          /* 浮层收起后仍能一眼看到「只在某个目录里找」，点开可回浮层换目录 */
+          <span className="lib-search__folder-chip">
+            <button
+              type="button"
+              className="lib-search__folder-chip-open"
+              title={`文件夹筛选：${folderScope}（点开文件夹浮层）`}
+              aria-expanded={folderDrawerOpen}
+              onClick={() => setFolderDrawerOpen(!folderDrawerOpen)}
+            >
+              <FolderIcon />
+              <span>{folderScope.split("/").pop()}</span>
+            </button>
+            <button
+              type="button"
+              className="lib-search__folder-chip-clear"
+              aria-label="清除文件夹筛选"
+              title="清除文件夹筛选"
+              onClick={() => setFolderScope(null)}
+            >
+              ×
+            </button>
+          </span>
+        )}
         {imageQuery && (
           <span className="lib-search__img-chip" title="以图搜图中：点击 × 退出">
             <img src={imageQuery.url} alt="搜索用图片" draggable={false} />
           </span>
         )}
         <input
+          id="lib-search-input"
           className="lib-search__input"
           type="text"
           value={text}
           placeholder={
-            imageQuery ? "以图搜图：正在找最相似的图片" : "搜索：输入一段描述，或文件名"
+            imageQuery ? "以图搜图：正在找最相似的图片" : "输入一段描述，或文件名"
           }
           aria-label="搜索"
           aria-expanded={open && suggestions.length > 0}
@@ -264,6 +351,55 @@ export function SearchBar() {
             ×
           </button>
         ) : null}
+        {tempActive && (
+          <button
+            ref={tempRef}
+            type="button"
+            className={"lib-search__temp" + (tempOpen ? " is-open" : "")}
+            aria-label={`搜索温度：${TEMP_LABEL[temperature]}`}
+            aria-haspopup="dialog"
+            aria-expanded={tempOpen}
+            title={`温度 ${temperature} · ${TEMP_LABEL[temperature]}：条件放得多宽`}
+            onClick={() => {
+              setOpen(false);
+              onTempOpenChange(!tempOpen);
+            }}
+          >
+            {TEMP_LABEL[temperature]}
+          </button>
+        )}
+        <ToolbarPopover
+          anchorRef={tempRef}
+          open={tempOpen && tempActive}
+          onClose={() => onTempOpenChange(false)}
+          align="end"
+          role="dialog"
+          label="搜索温度"
+          className="lib-temppop"
+        >
+          <input
+            type="range"
+            min={0}
+            max={5}
+            step={1}
+            value={temperature}
+            aria-label="搜索温度"
+            aria-valuetext={`${temperature} · ${TEMP_LABEL[temperature]}`}
+            onChange={(e) => setTemperature(Number(e.target.value))}
+          />
+          <div className="lib-temppop__stops">
+            {TEMP_STOPS.map((stop) => (
+              <button
+                key={stop.value}
+                type="button"
+                className={TEMP_LABEL[temperature] === stop.label ? "is-active" : undefined}
+                onClick={() => setTemperature(stop.value)}
+              >
+                {stop.label}
+              </button>
+            ))}
+          </div>
+        </ToolbarPopover>
         {suggestMounted && rect != null &&
           createPortal(
             <ul
@@ -297,70 +433,56 @@ export function SearchBar() {
             document.body,
           )}
       </div>
-      <button
-        type="button"
-        className={"lib-search__star" + (starredOnly ? " is-active" : "")}
-        aria-pressed={starredOnly}
-        aria-label="筛选标星"
-        title="只看标星的图片"
-        onClick={() => setStarredOnly(!starredOnly)}
-      >
-        ★
-      </button>
-      <div className="lib-search__temp">
-        <input
-          type="range"
-          min={0}
-          max={5}
-          step={1}
-          value={temperature}
-          title={`温度 ${temperature} · ${TEMP_LABEL[temperature]}`}
-          aria-label="搜索温度"
-          onChange={(e) => setTemperature(Number(e.target.value))}
-        />
+      <div className="lib-search__filters">
         <button
           type="button"
-          className="lib-search__temp-label"
-          title="点击循环 精准→平衡→联想"
-          onClick={cycleTemp}
+          className={"lib-toolbar__quiet lib-toolbar__quiet--icon" + (starredOnly ? " is-on" : "")}
+          aria-pressed={starredOnly}
+          aria-label="筛选标星"
+          title="只看标星的图片"
+          onClick={() => setStarredOnly(!starredOnly)}
         >
-          {TEMP_LABEL[temperature]}
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill={starredOnly ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={
+            "lib-toolbar__quiet" +
+            (filterCount > 0 ? " is-on" : "") +
+            (filterOpen ? " is-open" : "")
+          }
+          aria-expanded={filterOpen}
+          aria-label={filterCount > 0 ? `筛选，${filterCount} 个条件生效` : "筛选"}
+          title="按标签、影调、画幅、镜头和颜色筛选"
+          onClick={() => setFilterOpen(!filterOpen)}
+        >
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M4 6h16M7 12h10M10 18h4" />
+          </svg>
+          筛选
+          {filterCount > 0 && <span className="lib-toolbar__num">{filterCount}</span>}
         </button>
       </div>
-      {folderScope != null && (
-        /* 文件夹限定 chip：浮层收起后仍能一眼看到「只在某个目录里筛」，点开可回浮层换目录 */
-        <span className="lib-search__folder-chip">
-          <button
-            type="button"
-            className="lib-search__folder-chip-open"
-            title={`文件夹筛选：${folderScope}（点开文件夹浮层）`}
-            aria-expanded={folderDrawerOpen}
-            onClick={() => setFolderDrawerOpen(!folderDrawerOpen)}
-          >
-            <FolderIcon />
-            <span>{folderScope.split("/").pop()}</span>
-          </button>
-          <button
-            type="button"
-            className="lib-search__folder-chip-clear"
-            aria-label="清除文件夹筛选"
-            title="清除文件夹筛选"
-            onClick={() => setFolderScope(null)}
-          >
-            ×
-          </button>
-        </span>
-      )}
-      <button
-        type="button"
-        className={
-          "lib-toolbar__btn " +
-          (filterOpen ? "lib-toolbar__btn--primary" : "lib-toolbar__btn--tonal")
-        }
-        onClick={() => setFilterOpen(!filterOpen)}
-      >
-        高级筛选
-      </button>
     </div>
   );
 }

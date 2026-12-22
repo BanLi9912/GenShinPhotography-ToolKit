@@ -36,8 +36,8 @@
 .side-toolbar__btn {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   color: var(--text-2);
   transition:
@@ -47,12 +47,12 @@
 
 .side-toolbar__btn:hover:not(:disabled) {
   color: var(--text-1);
-  background: var(--accent-weak);
+  background: var(--btn-subtle-hover);
 }
 
 .side-toolbar__btn.is-active {
-  color: var(--accent);
-  background: var(--accent-weak);
+  color: var(--select-fg);
+  background: var(--select-bg);
 }
 
 .side-toolbar__btn:disabled {
@@ -134,14 +134,14 @@
 
 /* 展开期间触发器保持点亮（口径同 .side-toolbar__btn.is-active），点击/悬停都有"这里开着"的可见反馈 */
 .side-toolbar__export.is-open .side-toolbar__btn {
-  color: var(--accent);
-  background: var(--accent-weak);
+  color: var(--select-fg);
+  background: var(--select-bg);
 }
 
 .side-toolbar__export-menu button {
   width: 100%;
-  min-height: 28px;
-  padding: 0 var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -170,4 +170,9 @@
 /* 工程文件导入用的隐藏文件选择器 */
 .side-toolbar__file-input {
   display: none;
+}
+
+.side-toolbar__btn.is-active:hover:not(:disabled) {
+  color: var(--select-fg);
+  background: var(--select-hover);
 }
