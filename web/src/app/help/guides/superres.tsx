@@ -197,7 +197,8 @@ export const SUPERRES_GUIDE: Guide = {
             </li>
             <li>
               进度行右侧会写明这次<strong>实际跑在什么上</strong>：
-              <code>GPU · WebGPU · 显卡名</code> 或 <code>CPU · WASM</code>。
+              <code>GPU · WebGPU · 显卡名</code>、<code>GPU · DirectML（实验）</code>、
+              <code>CPU · 本地服务</code> 或 <code>CPU · WASM</code>。
               GPU 初始化失败时会自动换一个干净的 Worker 退回 CPU，进度里会写
               「GPU 不可用，改用 CPU（WASM）」——嫌慢先看这一行是不是掉到 CPU 了。
             </li>

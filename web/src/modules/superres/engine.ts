@@ -3,6 +3,7 @@ import type {
   DenoiseLevel,
   SuperResBackend,
   SuperResDeviceMode,
+  SuperResGpu,
 } from "./store";
 import type { SuperResWorkerRequest, SuperResWorkerResponse } from "./workerProtocol";
 
@@ -87,7 +88,7 @@ export interface SuperResProgress {
   percent: number;
   phase: string;
   backend: SuperResBackend | null;
-  /** WebGPU 实际使用的适配器名称（如 NVIDIA GeForce RTX 3070 / SwiftShader；无则空） */
+  /** WebGPU 实际使用的适配器名称（如 NVIDIA GeForce RTX 3070 / SwiftShader；无则空）；DirectML 时同为显卡名，Node CPU 时为没用上 DirectML 的原因 */
   adapter?: string;
 }
 
@@ -98,8 +99,10 @@ export interface SuperResRunOptions {
   restoreOriginalSize?: boolean;
   /** 超分线抗锯齿前置开关（默认关）：先用 1x-SuperScale 抗锯齿修复一遍再进 CUGAN 超分；纹理保全线忽略 */
   antialias?: boolean;
-  /** 推理设备档（PR-008/2026-10-02 防崩）：gpu = WebGPU 核显优先；cpu = 仅 WASM。缺省 "gpu" */
+  /** 推理设备档：gpu = WebGPU 核显优先；cpu = 不碰显卡；dml = DirectML 实验（仅 2x）。缺省 "gpu" */
   deviceMode?: SuperResDeviceMode;
+  /** dml 档用哪张显卡（SuperResGpu.key）；空 = 系统默认 */
+  gpuKey?: string;
 }
 
 export interface SuperResOutcome {
@@ -153,8 +156,96 @@ async function webgpuProbe(
   }
 }
 
+/** 一段推理会话：浏览器 Worker 或本地服务，runModelPass 不关心差别 */
+interface TileSession {
+  ready: Promise<SuperResBackend>;
+  runTile(
+    id: number,
+    inputBuffer: ArrayBuffer,
+    w: number,
+    h: number,
+  ): Promise<{ data: Float32Array; outW: number; outH: number }>;
+  terminate(): void;
+}
+
+/** 本机显卡列表；本地服务不可用或列举失败时为空 */
+export async function listGpus(): Promise<SuperResGpu[]> {
+  try {
+    const res = await fetch("/api/superres/gpus");
+    const body = (await res.json()) as { gpus?: SuperResGpu[] };
+    return body.gpus ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** 本地服务请求；非 2xx 或不是本服务的响应（静态部署会返回页面）都抛错 */
+async function postNative(
+  action: "check" | "tile",
+  model: string,
+  ep: "dml" | "cpu",
+  gpuKey: string,
+  body: ArrayBuffer,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const res = await fetch(`/api/superres/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", "x-model": model, "x-ep": ep, "x-gpu": encodeURIComponent(gpuKey) }, // 请求头只能放 ASCII
+    body,
+    signal,
+  });
+  const type = res.headers.get("Content-Type") ?? "";
+  if (res.ok && !type.startsWith("text/html")) return res;
+  let message = `本地推理服务不可用（${res.status}）`;
+  if (type.startsWith("application/json")) {
+    message = ((await res.json()) as { error?: string }).error ?? message;
+  }
+  throw new Error(message);
+}
+
+/** 本地服务的推理目标；gpuKey 为抽查时返回的那张显卡 */
+interface NativeTarget {
+  ep: "dml" | "cpu";
+  gpuKey: string;
+}
+
+/** 本地服务会话（server/superresNative.ts）：模型加载、超时与崩溃隔离都在服务端 */
+class NativeSession implements TileSession {
+  private readonly abort = new AbortController();
+  readonly ready: Promise<SuperResBackend>;
+  private readonly def: ModelDef;
+  private readonly target: NativeTarget;
+
+  constructor(def: ModelDef, target: NativeTarget) {
+    this.def = def;
+    this.target = target;
+    this.ready = Promise.resolve(target.ep);
+  }
+
+  async runTile(_id: number, inputBuffer: ArrayBuffer, w: number, h: number) {
+    const res = await postNative(
+      "tile",
+      this.def.file,
+      this.target.ep,
+      this.target.gpuKey,
+      inputBuffer,
+      this.abort.signal,
+    );
+    const outW = w * this.def.scale;
+    const outH = h * this.def.scale;
+    // 服务端回传 uint8；长度不符时宁可报错重算，也不能拼出坏图
+    const pixels = new Uint8Array(await res.arrayBuffer());
+    if (pixels.length !== 3 * outW * outH) throw new Error("本地服务返回的数据长度不符");
+    return { data: Float32Array.from(pixels), outW, outH };
+  }
+
+  terminate(): void {
+    this.abort.abort();
+  }
+}
+
 /** 单个推理 Worker 会话：独立 ORT 上下文，WebGPU 失败不会污染 WASM 回退 */
-class OrtWorkerSession {
+class OrtWorkerSession implements TileSession {
   private worker: Worker;
   private pending = new Map<
     string,
@@ -350,6 +441,54 @@ function smoothEdges(
   }
 }
 
+/** 取一块输入并归一化成 NCHW [0,1]；不足一块的部分补黑 */
+function readTile(
+  srcCanvas: HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  tile: number,
+): Float32Array<ArrayBuffer> {
+  const tw = Math.min(tile, srcCanvas.width - sx);
+  const th = Math.min(tile, srcCanvas.height - sy);
+  const tileCanvas = document.createElement("canvas");
+  tileCanvas.width = tile;
+  tileCanvas.height = tile;
+  const tileCtx = tileCanvas.getContext("2d", {
+    willReadFrequently: true,
+  });
+  if (!tileCtx) throw new Error("无法创建画布");
+  tileCtx.drawImage(srcCanvas, sx, sy, tw, th, 0, 0, tw, th);
+  const tileData = tileCtx.getImageData(0, 0, tile, tile).data;
+
+  const tilePx = tile * tile;
+  const input = new Float32Array(3 * tilePx);
+  for (let i = 0, p = 0; i < tileData.length; i += 4, p++) {
+    input[p] = tileData[i] / 255;
+    input[tilePx + p] = tileData[i + 1] / 255;
+    input[2 * tilePx + p] = tileData[i + 2] / 255;
+  }
+  return input;
+}
+
+/** 细节最多的一块（相邻像素差之和最大），用来抽查 DirectML：平坦的块测不出问题 */
+function busiestTile(srcCanvas: HTMLCanvasElement, tile: number): Float32Array<ArrayBuffer> {
+  let best: Float32Array<ArrayBuffer> | null = null;
+  let bestScore = -1;
+  for (let sy = 0; sy < srcCanvas.height; sy += tile) {
+    for (let sx = 0; sx < srcCanvas.width; sx += tile) {
+      const input = readTile(srcCanvas, sx, sy, tile);
+      let score = 0;
+      for (let i = 1; i < input.length; i++) score += Math.abs(input[i] - input[i - 1]);
+      if (score > bestScore) {
+        bestScore = score;
+        best = input;
+      }
+    }
+  }
+  if (!best) throw new Error("图片为空");
+  return best;
+}
+
 /**
  * 单模型 pass：建 session → 逐 tile 推理拼块（倍率/归一化/tile 尺寸取 `def`）→ 返回输出 canvas。
  * - tile 边长取 `def.tile`：upscalejs 2x 固定输入 200 不可变，动态模型用 400（GPU 利用率 + 边界开销）；
@@ -365,6 +504,8 @@ async function runModelPass(
   report: (percent: number, phase: string) => void,
   slot: { start: number; end: number; phasePrefix: string },
   signal?: AbortSignal,
+  /** 指定后改走本地服务，忽略 preferWebgpu */
+  native?: NativeTarget,
 ): Promise<HTMLCanvasElement> {
   const width = srcCanvas.width;
   const height = srcCanvas.height;
@@ -377,7 +518,9 @@ async function runModelPass(
   }
 
   // GPU 档恒核显优先（PR-008/2026-10-02 防崩口径），不设 high-performance 入口
-  const session = new OrtWorkerSession(def.file, preferWebgpu, "low-power");
+  const session: TileSession = native
+    ? new NativeSession(def, native)
+    : new OrtWorkerSession(def.file, preferWebgpu, "low-power");
   try {
     const backend = await session.ready;
     activeBackend = backend;
@@ -392,7 +535,6 @@ async function runModelPass(
     const outPixels = outImage.data;
     // 归一化：自转模型输出 [0,1] ×255，upscalejs 2x 已 [0,255] ×1；写 Uint8ClampedArray 自然 clamp
     const outScale = def.out01 ? 255 : 1;
-    const tilePx = tile * tile;
 
     const cols = Math.ceil(width / tile);
     const rows = Math.ceil(height / tile);
@@ -408,22 +550,7 @@ async function runModelPass(
         const tw = Math.min(tile, width - sx);
         const th = Math.min(tile, height - sy);
 
-        const tileCanvas = document.createElement("canvas");
-        tileCanvas.width = tile;
-        tileCanvas.height = tile;
-        const tileCtx = tileCanvas.getContext("2d", {
-          willReadFrequently: true,
-        });
-        if (!tileCtx) throw new Error("无法创建画布");
-        tileCtx.drawImage(srcCanvas, sx, sy, tw, th, 0, 0, tw, th);
-        const tileData = tileCtx.getImageData(0, 0, tile, tile).data;
-
-        const input = new Float32Array(3 * tilePx);
-        for (let i = 0, p = 0; i < tileData.length; i += 4, p++) {
-          input[p] = tileData[i] / 255;
-          input[tilePx + p] = tileData[i + 1] / 255;
-          input[2 * tilePx + p] = tileData[i + 2] / 255;
-        }
+        const input = readTile(srcCanvas, sx, sy, tile);
         const { data: outTensor, outW: tileOutW, outH: tileOutH } =
           await session.runTile(tileId, input.buffer, tile, tile);
         tileId += 1;
@@ -486,6 +613,68 @@ export interface SuperResParams {
 }
 
 /**
+ * 本地服务推理（仅 2x）：dml 档先抽查一块，通过才用 DirectML；中途任何一块失败就整张改用
+ * CPU 重算，不把两种后端的图块拼在一起。本地服务不可用时返回 undefined，由调用方退回 WASM。
+ */
+async function runNative(
+  srcCanvas: HTMLCanvasElement,
+  def: ModelDef,
+  wantDml: boolean,
+  gpuKey: string,
+  report: (percent: number, phase: string) => void,
+  signal?: AbortSignal,
+): Promise<HTMLCanvasElement | undefined> {
+  const pass = (ep: "dml" | "cpu", checkedGpu = "") =>
+    runModelPass(
+      srcCanvas,
+      def,
+      false,
+      report,
+      { start: 4, end: 92, phasePrefix: "分块推理" },
+      signal,
+      { ep, gpuKey: checkedGpu },
+    );
+  activeAdapter = "";
+  activeBackend = "cpu"; // 抽查以 CPU 为准；别显示上一次运行的后端
+  try {
+    if (wantDml) {
+      report(2, "抽查 DirectML 结果…");
+      const res = await postNative(
+        "check",
+        def.file,
+        "dml",
+        gpuKey,
+        busiestTile(srcCanvas, def.tile).buffer,
+        signal,
+      );
+      const check = (await res.json()) as {
+        useDml: boolean;
+        reason: string;
+        gpuKey: string;
+      };
+      if (check.useDml) {
+        activeAdapter = check.gpuKey;
+        try {
+          return await pass("dml", check.gpuKey);
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          activeAdapter = "DirectML 中途失败，已整张重算";
+          console.warn("[superres] DirectML 中途失败，整张改用 CPU", error);
+        }
+      } else {
+        activeAdapter = check.reason;
+        console.warn("[superres] 未使用 DirectML", check);
+      }
+    }
+    return await pass("cpu");
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.warn("[superres] 本地服务推理失败，回退 WASM", error);
+    return undefined;
+  }
+}
+
+/**
  * 超分线（Real-CUGAN 多倍率 2x/3x/4x）。
  * 输出恒为放大结果，尺寸 = 原图 × scale；任一边超过画布上限即拒绝，提示改用更低倍率。
  * antialias 开 = 先用 1x-SuperScale 抗锯齿修复一遍再进 CUGAN 超分（进度两段：抗锯齿 1/2、超分 2/2）；
@@ -512,8 +701,10 @@ export async function runSuperRes(
   const srcCanvas = imageToCanvas(img);
 
   const deviceMode = options.deviceMode ?? "gpu";
+  // 本地服务只核对过 2x 单段；其余组合 cpu 档走 WASM、dml 档同 gpu 档
+  const useNative = deviceMode !== "gpu" && scale === 2 && !antialias;
   // 仅 CPU 档：不碰 WebGPU（连探针都不请求），从根上杜绝 WebGPU 崩溃
-  const gpuProbe = deviceMode === "gpu" ? await webgpuProbe() : { ok: false, name: "CPU" };
+  const gpuProbe = deviceMode !== "cpu" && !useNative ? await webgpuProbe() : { ok: false, name: "CPU" };
   const gpuOk = gpuProbe.ok;
   assertNotAborted(signal);
   const report = (percent: number, phase: string) =>
@@ -522,10 +713,8 @@ export async function runSuperRes(
       phase,
       backend: activeBackend,
       // 优先 worker 自报的实际用卡；拿不到再退回主线程探针的名字
-      adapter: activeBackend === "webgpu" ? activeAdapter || gpuProbe.name : "",
+      adapter: activeBackend === "webgpu" ? activeAdapter || gpuProbe.name : activeAdapter,
     });
-
-  report(2, "检测 GPU…");
 
   // 推理链：aa 开 = SuperScale 1x 抗锯齿前置 → CUGAN 超分；关 = 单段 CUGAN。
   // WebGPU→WASM 回退包整条链（GPU 跑链失败 → 全链换 WASM 重跑）。
@@ -560,6 +749,11 @@ export async function runSuperRes(
   };
 
   let outCanvas: HTMLCanvasElement | undefined;
+  if (useNative) {
+    outCanvas = await runNative(srcCanvas, def, deviceMode === "dml", options.gpuKey ?? "", report, signal);
+  } else {
+    report(2, "检测 GPU…");
+  }
   if (gpuOk) {
     report(2, "加载模型（GPU，核显优先）…");
     try {
@@ -571,7 +765,7 @@ export async function runSuperRes(
     }
   }
   if (!outCanvas) {
-    report(3, "GPU 不可用，改用 CPU（WASM）");
+    report(3, useNative ? "本地服务不可用，改用 CPU（WASM）" : "GPU 不可用，改用 CPU（WASM）");
     outCanvas = await runChain(false);
   }
 
@@ -630,7 +824,7 @@ export async function runTextureRestore(
 
   const deviceMode = options.deviceMode ?? "gpu";
   // 仅 CPU 档：不碰 WebGPU（连探针都不请求），从根上杜绝 WebGPU 崩溃
-  const gpuProbe = deviceMode === "gpu" ? await webgpuProbe() : { ok: false, name: "CPU" };
+  const gpuProbe = deviceMode !== "cpu" ? await webgpuProbe() : { ok: false, name: "CPU" };
   const gpuOk = gpuProbe.ok;
   assertNotAborted(signal);
   const report = (percent: number, phase: string) =>

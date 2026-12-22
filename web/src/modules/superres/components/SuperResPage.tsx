@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, KeyboardEvent } from "react";
-import { runSuperRes, runTextureRestore } from "../engine";
+import { listGpus, runSuperRes, runTextureRestore } from "../engine";
+import { HelpTip } from "./HelpTip";
 import { DENOISE_OPTIONS, useSuperResStore } from "../store";
-import type { CuganScale } from "../store";
+import type { CuganScale, SuperResBackend, SuperResGpu } from "../store";
 import { SuperResViewer } from "./SuperResViewer";
 import "./SuperResPage.css";
 
@@ -113,6 +114,22 @@ export function SuperResPage() {
   const setAntialias = useSuperResStore((s) => s.setAntialias);
   const deviceMode = useSuperResStore((s) => s.deviceMode);
   const setDeviceMode = useSuperResStore((s) => s.setDeviceMode);
+  const gpuKey = useSuperResStore((s) => s.gpuKey);
+  const setGpuKey = useSuperResStore((s) => s.setGpuKey);
+  const [gpus, setGpus] = useState<SuperResGpu[]>([]);
+  // 只在选中 DirectML 时列举：要起一次系统进程，不拖慢其他档位
+  useEffect(() => {
+    if (deviceMode !== "dml") return;
+    let stale = false;
+    void listGpus().then((list) => {
+      if (!stale) setGpus(list);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [deviceMode]);
+  /** 保存的显卡已不在时按系统默认（第一张）显示，与服务端口径一致 */
+  const activeGpu = Math.max(0, gpus.findIndex((g) => g.key === gpuKey));
   const setRunning = useSuperResStore((s) => s.setRunning);
   const setIdle = useSuperResStore((s) => s.setIdle);
   const setResult = useSuperResStore((s) => s.setResult);
@@ -142,6 +159,7 @@ export function SuperResPage() {
       restoreOriginalSize: restore,
       antialias,
       deviceMode,
+      gpuKey,
     } = s;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -152,10 +170,11 @@ export function SuperResPage() {
         signal: controller.signal,
         restoreOriginalSize: restore,
         deviceMode,
+        gpuKey,
         onProgress: (p: {
           percent: number;
           phase: string;
-          backend: "webgpu" | "wasm" | null;
+          backend: SuperResBackend | null;
           adapter?: string;
         }) =>
           useSuperResStore
@@ -255,7 +274,11 @@ export function SuperResPage() {
   const backendLabel =
     backend === "webgpu"
       ? `GPU · WebGPU${adapter ? ` · ${adapter}` : ""}`
-      : "CPU · WASM";
+      : backend === "dml"
+        ? `GPU · DirectML（实验）${adapter ? ` · ${adapter}` : ""}`
+        : backend === "cpu"
+          ? `CPU · 本地服务${adapter ? `（${adapter}）` : ""}`
+          : "CPU · WASM";
 
   return (
     <section className="superres-page">
@@ -434,8 +457,22 @@ export function SuperResPage() {
             </>
           )}
           <div className="superres-device">
-            <span className="superres-device__label">推理设备</span>
-            <div className="superres-options superres-options--mode">
+            <span className="superres-device__label">
+              推理设备
+              <HelpTip label="推理设备说明">
+                <p>
+                  <strong>GPU</strong>：由浏览器选显卡，笔记本通常用核显。
+                </p>
+                <p>
+                  <strong>仅 CPU</strong>：不用显卡，最稳但较慢。
+                </p>
+                <p>
+                  <strong>DirectML</strong>：每张图先与 CPU 比对，结果不符或不更快就改用 CPU。只支持
+                  2x，其他处理仍走 GPU。有多张显卡时可指定一张。目前只在 NVIDIA 独显台式机上测过。
+                </p>
+              </HelpTip>
+            </span>
+            <div className="superres-options">
               <button
                 type="button"
                 className={`superres-option${deviceMode === "gpu" ? " is-active" : ""}`}
@@ -454,13 +491,40 @@ export function SuperResPage() {
                 onClick={() => setDeviceMode("cpu")}
               >
                 <span className="superres-option__name">仅 CPU</span>
-                <span className="superres-option__desc">WASM · 最稳但慢数倍</span>
+                <span className="superres-option__desc">最稳 · 不碰显卡</span>
+              </button>
+              <button
+                type="button"
+                className={`superres-option${deviceMode === "dml" ? " is-active" : ""}`}
+                aria-pressed={deviceMode === "dml"}
+                disabled={running}
+                onClick={() => setDeviceMode("dml")}
+              >
+                <span className="superres-option__name">DirectML 加速（实验）</span>
+                <span className="superres-option__desc">Windows · 仅 2x</span>
               </button>
             </div>
-            <p className="superres-card__hint">
-              默认核显优先（WebGPU 按 low-power 请求），避开部分独显驱动打崩 GPU
-              进程的问题；仅 CPU 完全不碰 WebGPU，任何机器都不会崩，代价是慢数倍
-            </p>
+            {deviceMode === "dml" && gpus.length > 1 && (
+              <div className="superres-options superres-options--mode" role="group" aria-label="DirectML 显卡">
+                {gpus.map((g, i) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    className={`superres-option${i === activeGpu ? " is-active" : ""}`}
+                    aria-pressed={i === activeGpu}
+                    disabled={running}
+                    // 第一张存空串：跟随系统默认，换了默认显卡也不用重选
+                    onClick={() => setGpuKey(i === 0 ? "" : g.key)}
+                  >
+                    <span className="superres-option__name">{g.key}</span>
+                    <span className="superres-option__desc">
+                      {i === 0 ? "系统默认 · " : ""}
+                      {g.vramMb >= 1024 ? `${Math.round(g.vramMb / 1024)} GB 显存` : "共享内存"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <button
             type="button"

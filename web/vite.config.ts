@@ -4,6 +4,7 @@ import {
   type InferenceDevice,
   type LocalModelTarget,
 } from "./server/localInference.js";
+import { createSuperResNative } from "./server/superresNative.js";
 import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -16,6 +17,7 @@ import react from "@vitejs/plugin-react";
 const webRoot = dirname(fileURLToPath(import.meta.url));
 const ortJsDir = resolve(webRoot, "public/superres-assets/js");
 const localInference = createLocalInferenceManager(webRoot);
+const superResNative = createSuperResNative(webRoot);
 
 /**
  * onnxruntime-web 会在运行时动态 import ORT 的 Emscripten 胶水 .mjs；
@@ -1426,11 +1428,24 @@ function serveLocalInference(): Plugin {
   };
 }
 
+/** 超分 2x 的 Node 侧推理：/api/superres/*（见 server/superresNative.ts） */
+function serveSuperResNative(): Plugin {
+  return {
+    name: "serve-superres-native",
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        if (!superResNative.handle(req, res)) next();
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     serveSuperResOrtJs(),
+    serveSuperResNative(),
     serveRevealInFolder(),
     serveLibraryPaths(),
     serveSystemComponents(),
