@@ -26,7 +26,7 @@
   position: relative;
   width: min(400px, calc(100vw - var(--space-8)));
   padding: var(--space-5) var(--space-6);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--bg-elevated);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -40,7 +40,7 @@
 
 .ystk-confirm__title {
   margin: 0 0 var(--space-3);
-  font-size: var(--text-lg);
+  font-size: 18px;
   font-weight: 600;
   color: var(--text-1);
 }
@@ -57,27 +57,29 @@
 .ystk-confirm__btns {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  padding-bottom: 3px;
 }
 
 .ystk-confirm__btn {
-  min-width: 72px;
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--bg-glass-soft);
-  color: var(--text-1);
+  min-width: 76px;
+  min-height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
   font-size: var(--text-sm);
+  font-weight: 600;
   cursor: pointer;
   transition:
-    background-color var(--motion-fast),
-    border-color var(--motion-fast),
-    color var(--motion-fast);
+  background-color var(--motion-fast),
+  box-shadow var(--motion-fast),
+  transform var(--motion-fast);
 }
 
 .ystk-confirm__btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--btn-subtle-hover);
 }
 
 .ystk-confirm__btn:focus-visible {
@@ -85,24 +87,32 @@
   outline-offset: 2px;
 }
 
-/* 确认钮：实心选中态（design.md §3.3） */
+/* 确认钮：与 .ystk-btn--primary 同一种主操作 */
 .ystk-confirm__btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  font-weight: 700;
+  box-shadow: var(--btn-primary-shadow);
 }
 
 .ystk-confirm__btn--primary:hover {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  filter: brightness(1.06);
+  background: var(--btn-primary-hover);
+}
+
+.ystk-confirm__btn--primary:active {
+  box-shadow: none;
+  transform: scale(0.98);
 }
 
 /* 破坏性操作：确认钮换 danger 语义色（设计系统功能色，两主题一致） */
 .ystk-confirm__btn--primary.is-danger {
-  background: var(--danger);
-  border-color: var(--danger);
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-fg);
+  box-shadow: none;
+}
+
+.ystk-confirm__btn--primary.is-danger:hover {
+  background: var(--btn-danger-hover);
 }
 
 /* 退场：遮罩淡出、面板向下 8px 淡出（与进场同速，--motion-base） */

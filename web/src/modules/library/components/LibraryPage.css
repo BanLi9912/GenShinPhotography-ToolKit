@@ -3,6 +3,8 @@
    网格/瀑布流用小红书式缩略图混排；tokens 双主题 + 零硬编码色值 */
 
 .lib-page {
+  /* 工具栏下方浮层的顶边：顶栏 + 工具栏一行的高度 + 间隙；窄窗口工具栏变两行时另设 */
+  --lib-pop-top: calc(var(--topbar-h) + 74px);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -14,82 +16,12 @@
   transition: background-color var(--motion-base);
 }
 
-/* ---- 空状态 / 授权 / 进度 居中卡片 ---- */
-
-.lib-empty {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  overflow-y: auto;
-}
-
-.lib-empty__card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  max-width: 420px;
-  padding: var(--space-8);
-  text-align: center;
-}
-
-.lib-empty__icon {
-  color: var(--text-2);
-}
-
-.lib-empty__title {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  color: var(--text-title);
-}
-
-.lib-empty__hint {
-  font-size: var(--text-sm);
-  color: var(--text-2);
-}
-
-/* 次要提示（如可拖入分享包）：比 hint 小一号、更浅，不和主说明抢视线 */
-.lib-empty__aside {
-  font-size: var(--text-xs);
-  color: var(--text-3);
-}
-
-.lib-empty__btn {
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  color: var(--text-1);
-  transition:
-    color var(--motion-fast),
-    background-color var(--motion-fast),
-    border-color var(--motion-fast);
-}
-
-.lib-empty__btn:hover:not(:disabled) {
-  background: var(--accent-weak);
-  border-color: var(--accent);
-}
-
-.lib-empty__btn:focus-visible,
 .lib-toolbar__btn:focus-visible,
-.lib-toolbar__select:focus-visible,
 .lib-batchpanel__input:focus-visible,
 .lib-batchpanel__handle:focus-visible,
 .lib-registry__row button:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.lib-empty__btn--primary {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.lib-empty__btn:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 
 /* ---- 未绑定态：已注册图库列表 ---- */
@@ -199,25 +131,19 @@
 
 /* ---- 就绪态：工具行 + 小红书式缩略图瀑布流 ---- */
 
-/* 悬浮岛滑入/收起是用户点名的功能反馈动画，不随 reduced-motion 禁用 */
+/* 一条工具栏分三组：图库（.lib-toolbar__library）| 找图（.lib-search）| 浏览（.lib-toolbar__view）。
+   总宽固定，搜索框吃掉剩余宽度，所以条件变化时按钮不会左右漂。
+   悬浮岛滑入/收起是用户点名的功能反馈动画，不随 reduced-motion 禁用 */
 .lib-toolbar {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: var(--space-4);
+  align-items: center;
+  gap: var(--space-2);
   flex-shrink: 0;
   align-self: center;
   position: sticky;
   top: var(--space-1);
   z-index: 20;
-  width: fit-content;
-  max-width: 100%;
-  padding: var(--space-2) var(--space-4);
-  background: var(--bg-elevated);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-float);
+  width: min(840px, 100%);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   opacity: 1;
@@ -230,11 +156,12 @@
     border-color var(--motion-base);
 }
 
-.lib-toolbar__row {
+.lib-toolbar__view,
+.lib-search__filters {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
+  gap: 2px;
 }
 
 .lib-toolbar.is-collapsed {
@@ -243,38 +170,7 @@
   pointer-events: none;
 }
 
-.lib-toolbar__info {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.lib-toolbar__name {
-  font-family: var(--font-ui);
-  font-weight: 600;
-  font-size: var(--text-lg);
-  color: var(--text-title);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lib-toolbar__count {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-3);
-}
-
-.lib-toolbar__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.lib-toolbar__btn,
-.lib-toolbar__select {
+.lib-toolbar__btn {
   min-height: 28px; /* 点击目标 ≥24px（design.md §7.6） */
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--line);
@@ -298,15 +194,8 @@
   border-color: var(--accent);
 }
 
-/* M3.4.2 R5：下拉 closed 控件改实色底（玻璃半透会让原生 option 弹出层继承出问题）——
-   与 option 规则（同段下方）同款实色 token，深色模式黑底白字可读 */
-.lib-toolbar__select {
-  cursor: pointer;
-  background: var(--bg-app);
-}
-
 /* 原生 option 弹出层：实色底 + 主文字色（修复深色模式系统白底白字不可读） */
-.lib-toolbar__select option,
+.lib-toolbar__sort-key option,
 .lib-settings__select option {
   background: var(--bg-app);
   color: var(--text-1);
@@ -423,24 +312,46 @@
   background: var(--bg-glass-soft);
 }
 
-.lib-cell__overlay {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-1) var(--space-2);
-  background: var(--bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  opacity: 0;
-  transition: opacity var(--motion-fast);
+/* 压在图片上的磨砂玻璃：背后是图片而不是界面，所以两个主题用同一套字色与荧光 */
+.lib-cell__overlay,
+.lib-cell__refine {
+  --text-1: var(--media-fg);
+  --text-2: var(--media-fg-2);
+  --text-3: var(--media-fg-2);
+  --accent: var(--media-accent);
+  --on-accent: var(--media-on-accent);
+  --accent-weak: var(--media-hover);
+  --select-bg: var(--media-select);
+  --select-fg: var(--media-accent);
+  --danger: var(--media-danger);
+  background: var(--media-glass);
+  box-shadow: var(--media-edge);
+  -webkit-backdrop-filter: var(--media-blur);
+  backdrop-filter: var(--media-blur);
 }
 
+.lib-cell__overlay {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  /* 占图面积不超过原版的通栏条：高 32px（原版 35px），四边还各内缩 8px */
+  padding: 5px 10px 3px;
+  border-radius: 10px;
+  line-height: 15px;
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast),
+    transform var(--motion-base);
+}
+
+/* 跟图片一起上浮（.lib-thumb 同样上移 8px），否则和放大后的图片边缘对不齐 */
 .lib-cell:hover .lib-cell__overlay {
   opacity: 1;
+  transform: translateY(-8px);
 }
 
 .lib-cell__swatches {
@@ -454,8 +365,20 @@
   min-width: 1px;
 }
 
+.lib-cell__swatch:first-child {
+  border-radius: 3px 0 0 3px;
+}
+
+.lib-cell__swatch:last-child {
+  border-radius: 0 3px 3px 0;
+}
+
+.lib-cell__swatch:only-child {
+  border-radius: 3px;
+}
+
 .lib-cell__tags {
-  font-size: var(--text-xs);
+  font-size: 11px;
   color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -496,19 +419,13 @@
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--shadow-float);
   opacity: 0;
   pointer-events: none;
   transform: translateY(-2px);
   transition:
     opacity var(--motion-fast),
-    transform var(--motion-fast),
-    border-color var(--motion-fast);
+    transform var(--motion-fast);
 }
 
 .lib-cell:hover .lib-cell__refine,
@@ -551,8 +468,8 @@
 }
 
 .lib-cell__refine-btn--pos.is-active {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--select-bg);
+  color: var(--select-fg);
 }
 
 .lib-cell__refine-btn--neg:hover {
@@ -586,6 +503,13 @@
   opacity: 1;
 }
 
+/* 已勾选：叠在任意图片上都要一眼认出，用实心荧光 */
+.lib-cell__check.is-checked {
+  border-color: transparent;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+}
+
 /* ---- 多选批量小窗（M3.3.1；浮层面板，视觉对齐 M4 .lab-output / .lab-dock） ---- */
 
 .lib-toolbar__btn:disabled {
@@ -595,8 +519,8 @@
 
 .lib-batchpanel {
   position: fixed;
-  /* 悬浮工具栏：sticky top 4px + 高约 46px，面板顶贴其下 */
-  top: calc(var(--topbar-h) + 50px);
+  /* 与筛选面板同一条顶边，不压工具栏右端的「多选」 */
+  top: var(--lib-pop-top);
   right: 12px;
   bottom: calc(var(--statusbar-h) + 12px);
   z-index: 30;
@@ -1008,7 +932,7 @@
 }
 
 .lib-detail__iconbtn:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1106,25 +1030,33 @@
   cursor: not-allowed;
 }
 
-/* 右栏分块信息卡（圆角卡片堆叠，参考图布局；配色走 tokens 双主题） */
+/* 右栏的一组：相关的几项放在一起，没有卡片外框，组与组之间一条细线。
+   间距只有三档（design.md §10.7）：标题到内容 8px、组内两项之间 20px、细线上下各 18px */
 .lib-detail__card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  background: var(--bg-elevated);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-float);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  gap: 20px;
+  padding: 18px 0;
   /* 进入 stagger：每卡 +50ms（animationDelay 内联，见 DetailView） */
   animation: lib-detail-card-in var(--motion-base) both;
-  transition: border-color var(--motion-fast);
 }
 
-.lib-detail__card.is-editing {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+.lib-detail__card + .lib-detail__card {
+  border-top: 1px solid var(--side-line);
+}
+
+.lib-detail__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 正在编辑的一项：整块略微抬亮，四周外扩 8px，不影响排版 */
+.lib-detail__section.is-editing {
+  border-radius: 4px;
+  background: var(--m3-surface-alt);
+  box-shadow: 0 0 0 8px var(--m3-surface-alt);
 }
 
 .lib-detail__card-head {
@@ -1132,7 +1064,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 22px;
+  /* 每项标题行一样高；按钮用负边距，不撑高这一行 */
+  height: 20px;
 }
 
 .lib-detail__card-actions {
@@ -1145,42 +1078,56 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  padding: 0 var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-3);
+  height: 24px;
+  margin: -2px 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
   font-size: var(--text-xs);
   line-height: 1;
   cursor: pointer;
   transition:
-    color var(--motion-fast),
     background-color var(--motion-fast),
-    border-color var(--motion-fast);
+    color var(--motion-fast),
+    opacity var(--motion-fast);
 }
 
 .lib-detail__card-btn:hover {
-  background: var(--accent-weak);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  color: var(--accent);
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-fg);
+}
+
+/* 「编辑」：每项都有，平时退到最后；悬停或键盘聚焦时恢复 */
+.lib-detail__card-btn.is-quiet {
+  margin-right: -8px;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0.5;
+}
+
+.lib-detail__card-btn.is-quiet:hover,
+.lib-detail__card-btn.is-quiet:focus-visible {
+  background: var(--m3-surface-alt);
+  color: var(--text-1);
+  opacity: 1;
 }
 
 .lib-detail__card-btn:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.lib-detail__card-btn.is-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: 500;
+.lib-detail__card-btn.is-primary,
+.lib-detail__card-btn.is-primary:hover {
+  background: var(--select-bg);
+  color: var(--select-fg);
+  font-weight: 600;
 }
 
 .lib-detail__card-btn.is-primary:hover {
-  opacity: 0.9;
-  color: var(--on-accent);
+  background: var(--select-hover);
 }
 
 /* 内容就绪替换：卡内主体 150ms 淡入（异步卡用，接口统一） */
@@ -1192,69 +1139,122 @@
 }
 
 .lib-detail__label {
-  font-size: var(--text-xs);
-  color: var(--text-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text-1);
 }
 
 .lib-detail__muted {
-  font-size: var(--text-xs);
-  color: var(--text-3);
-}
-
-.lib-detail__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
+  line-height: 20px;
   color: var(--text-2);
 }
 
-.lib-detail__legend-item {
+/* ---- 影调：明度 + 饱和度合一，标题即开关（DetailAnalysis） ---- */
+
+.lib-tone__head {
+  justify-content: flex-start;
+  gap: 4px;
+  margin-left: -8px;
+}
+
+.lib-tone__toggle {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    opacity var(--motion-fast);
 }
 
-/* 图例色样：色块 = 明度直方图柱色，线段 = 饱和度曲线色 */
-.lib-detail__legend-bar {
+.lib-tone__toggle:hover {
+  background: var(--m3-surface-alt);
+}
+
+.lib-tone__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lib-tone__toggle.is-luma,
+.lib-tone__curve.is-luma {
+  --tone: var(--tone-luma);
+  --tone-fill: 38%;
+}
+
+.lib-tone__toggle.is-sat,
+.lib-tone__curve.is-sat {
+  --tone: var(--tone-sat);
+  --tone-fill: 22%;
+}
+
+.lib-tone__key {
   width: 10px;
-  height: 8px;
+  height: 4px;
   border-radius: 2px;
-  background: var(--text-2);
+  background: var(--tone);
 }
 
-.lib-detail__legend-line {
-  width: 14px;
-  border-top: 2px solid var(--accent);
+.lib-tone__value {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
 }
 
-.lib-detail__legend-value {
-  color: var(--text-readout);
+/* 关掉的曲线：标题变淡、色标变空心 */
+.lib-tone__toggle[aria-pressed="false"] {
+  opacity: 0.5;
 }
 
-.lib-detail__hist {
+.lib-tone__toggle[aria-pressed="false"] .lib-tone__key {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-2);
+}
+
+.lib-tone__chart {
   display: block;
   width: 100%;
-  /* 固定高度：与骨架柱区逐像素同高，不随卡宽比例缩放（M3.3.3 打回修复） */
-  height: 96px;
+  height: 72px;
+  margin-top: 4px;
+  overflow: visible;
+  border-bottom: 1px solid var(--m3-border);
+  animation: lib-detail-card-body-in 150ms ease-out;
 }
 
-.lib-detail__hist rect {
-  fill: var(--text-2);
+.lib-tone__skeleton {
+  height: 72px;
+  margin-top: 4px;
 }
 
-/* 饱和度曲线：accent 描边与直方图柱状区分（面积底为 accent 派生淡色） */
-.lib-detail__hist-curve {
+.lib-tone__curve {
+  transition: opacity var(--motion-base);
+}
+
+.lib-tone__curve.is-off {
+  opacity: 0;
+}
+
+.lib-tone__stop-top {
+  stop-color: var(--tone);
+  stop-opacity: var(--tone-fill);
+}
+
+.lib-tone__stop-bottom {
+  stop-color: var(--tone);
+  stop-opacity: 0.03;
+}
+
+.lib-tone__line {
   fill: none;
-  stroke: var(--accent);
-  stroke-width: 2;
-  stroke-linecap: round;
+  stroke: var(--tone);
+  stroke-width: 1.5;
   stroke-linejoin: round;
-}
-
-.lib-detail__hist-area {
-  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  vector-effect: non-scaling-stroke;
 }
 
 /* ---- 信息框卡内骨架屏（M3.3.3 每卡 CardSlot 接口；详情加载动画不随 reduced-motion 禁用） ---- */
@@ -1294,89 +1294,131 @@
   }
 }
 
-/* 直方图卡同构骨架（M3.3.3 打回修复）：柱区与 .lib-detail__hist 同高 96px，
-   图例行复用真实图例；柱 x/宽与 viewBox 320×80 同构，波浪脉动为加载反馈 */
-.lib-detail__hist-skeleton {
-  position: relative;
-  height: 96px;
+/* ---- 色板：平时只有色条，悬停时标题右侧显示色值 ---- */
+
+.lib-palette__readout {
   overflow: hidden;
-  border-radius: var(--radius-md);
-  background: var(--bg-glass-soft);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
 }
 
-.lib-detail__hist-skeleton-bar {
-  position: absolute;
-  bottom: 0;
-  height: 100%;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--text-3) 55%, transparent);
-  transform: scaleY(0.25);
-  transform-origin: bottom;
-  animation: lib-detail-barpulse 1.2s ease-in-out infinite;
+.lib-palette__readout strong {
+  font-weight: 500;
+  color: var(--text-1);
 }
 
-@keyframes lib-detail-barpulse {
-  0%,
-  100% {
-    transform: scaleY(0.25);
-  }
-  50% {
-    transform: scaleY(0.9);
-  }
-}
-
-.lib-detail__swatches {
+.lib-palette__strip {
   display: flex;
   height: 14px;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
 }
 
-.lib-detail__swatch {
-  /* 内容色：色板占比条 */
-  min-width: 1px;
+/* 内容色：按占比铺宽；占比极小的也留 8px，才点得到 */
+.lib-palette__swatch {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 8px;
+  padding: 0;
+  cursor: pointer;
+  transition: transform var(--motion-fast);
 }
 
-.lib-detail__hilo {
+/* 点击区上下各多 6px，色条本身不加高 */
+.lib-palette__swatch::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+
+.lib-palette__swatch:first-child {
+  border-radius: 7px 0 0 7px;
+}
+
+.lib-palette__swatch:last-child {
+  border-radius: 0 7px 7px 0;
+}
+
+.lib-palette__swatch:only-child {
+  border-radius: 7px;
+}
+
+.lib-palette__swatch:hover,
+.lib-palette__swatch:focus-visible {
+  z-index: 1;
+  border-radius: 4px;
+  transform: scaleY(1.45);
+}
+
+.lib-palette__swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lib-palette__ends {
   display: flex;
-  gap: var(--space-2);
+  gap: 16px;
 }
 
-.lib-detail__hilo-block {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+.lib-palette__end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
   font-size: var(--text-xs);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.lib-palette__end:hover {
   color: var(--text-1);
+}
+
+.lib-palette__end:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lib-palette__end > span {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .lib-detail__tags {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: 6px;
 }
 
 .lib-detail__tag {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
+  background: var(--m3-surface-alt);
   color: var(--text-1);
-  background: var(--bg-glass-soft);
+  font-size: var(--text-xs);
 }
 
-/* auto tag 区分（M3.5.3）：虚线边框 + title「识图生成」，不加图标/角标 */
+/* auto tag 区分（M3.5.3）：只有识图生成的才有边框（虚线）+ title「识图生成」 */
 .lib-detail__tag.is-auto {
-  border-style: dashed;
+  border: 1px dashed var(--m3-border-strong);
 }
 
 /* 识图状态行（标签卡底部，M3.5.3 三态逐字） */
 .lib-detail__vision-status {
-  margin-top: var(--space-2);
+  margin-top: 4px;
   font-size: var(--text-xs);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* 选词转 tag 浮钮（M3.5.3）：fixed 选区上方居中，fade + 上移 4px（--motion-fast） */
@@ -1438,8 +1480,13 @@
 
 .lib-detail__note-preview {
   font-size: var(--text-sm);
+  line-height: 20px;
   color: var(--text-1);
   white-space: pre-wrap;
+}
+
+.lib-detail__note-preview.is-empty {
+  color: var(--text-2);
 }
 
 /* ---- 基本信息卡（M3.5 语义字段整齐排列） ---- */
@@ -1447,7 +1494,8 @@
 .lib-detail__basic {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 6px;
+  line-height: 20px;
 }
 
 .lib-detail__basic-row {
@@ -1460,7 +1508,7 @@
   flex-shrink: 0;
   width: 64px;
   font-size: var(--text-xs);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .lib-detail__basic-value {
@@ -1479,9 +1527,8 @@
   flex: 1;
   min-width: 0;
   align-items: stretch;
-  border: 1px solid var(--line);
+  border: 1px solid var(--m3-border);
   border-radius: var(--radius-sm);
-  background: var(--bg-glass-soft);
   transition: border-color var(--motion-fast);
 }
 
@@ -1509,7 +1556,7 @@
   align-items: center;
   justify-content: center;
   width: 26px;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--m3-border);
   color: var(--text-2);
   transition: color var(--motion-fast);
 }
@@ -1526,7 +1573,7 @@
 
 .lib-detail__similar {
   display: flex;
-  gap: var(--space-1);
+  gap: 6px;
   overflow-x: auto;
 }
 
@@ -1537,6 +1584,7 @@
   flex-shrink: 0;
   padding: 0;
   border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: var(--bg-glass-soft);
   cursor: pointer;
   overflow: hidden;
@@ -1709,9 +1757,9 @@
 }
 
 .lib-detail__enum-chip.is-active {
-  background: var(--accent);
+  background: var(--select-bg);
   border-color: var(--accent);
-  color: var(--on-accent);
+  color: var(--select-fg);
   font-weight: 500;
 }
 
@@ -1857,55 +1905,44 @@
   flex-shrink: 0;
 }
 
-/* ---- M3.4 搜索行（工具栏岛第二行） ---- */
+/* ---- 工具栏「找图」组 ---- */
 
+/* 容器本身不参与排版：搜索框与标星 / 筛选直接排进工具栏这一行，窄窗口时搜索框才能单独换行 */
 .lib-search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
+  display: contents;
 }
 
-/* 以图搜图（2026-09-24）：chip 与输入框并排需 flex；输入框改自适应宽
-   （清空钮仍是相对本容器的绝对定位，不受影响） */
 .lib-search__field {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 180px;
-  max-width: 420px;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.lib-search__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  align-self: stretch;
+  color: var(--text-3);
+  cursor: text;
 }
 
 .lib-search__input {
   flex: 1 1 auto;
-  min-width: 0;
-  min-height: 28px;
-  padding: var(--space-1) var(--space-6) var(--space-1) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg-glass-soft);
+  width: 0;
+  min-width: 48px;
   color: var(--text-1);
   font-size: var(--text-sm);
 }
 
-.lib-search__input:focus {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .lib-search__clear {
-  position: absolute;
-  right: 2px;
-  top: 50%;
-  transform: translateY(-50%);
   display: grid;
+  flex: none;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
   color: var(--text-3);
   font-size: var(--text-md);
 }
@@ -1966,83 +2003,28 @@
   color: var(--accent);
 }
 
-/* 标星筛选按钮（搜索框旁）：实心选中态同段控件（design.md §3.3） */
-.lib-search__star {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg-glass-soft);
-  color: var(--text-3);
-  font-size: var(--text-md);
-  transition:
-    background-color var(--motion-fast),
-    border-color var(--motion-fast),
-    color var(--motion-fast);
-}
-
-.lib-search__star:hover {
-  border-color: var(--accent);
-  color: var(--text-1);
-}
-
-.lib-search__star.is-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.lib-search__temp {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.lib-search__temp input[type="range"] {
-  width: 88px;
-  accent-color: var(--accent);
-}
-
-.lib-search__temp-label {
-  min-height: 28px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--bg-glass-soft);
-  color: var(--text-2);
-  font-size: var(--text-xs);
-}
-
-.lib-search__temp-label:hover {
-  color: var(--text-1);
-  border-color: var(--accent);
-}
-
-/* 当前文件夹限定 chip（2026-10-17：文件夹树移到左侧浮层后，收起态靠它显示限定 + 再打开） */
+/* 当前文件夹限定 chip（搜索框内）：侧栏收起后靠它显示限定 + 再打开 */
 .lib-search__folder-chip {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 2px;
-  padding: 0 2px 0 var(--space-1);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-md);
-  background: var(--accent-weak);
-  color: var(--accent);
+  min-width: 0;
+  max-width: 45%;
   font-size: var(--text-xs);
 }
 
 .lib-search__folder-chip-open {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  max-width: 160px;
-  min-height: 26px;
-  padding: 0 var(--space-1);
+  gap: 5px;
+  min-width: 0;
+  min-height: 24px;
   color: inherit;
   font-size: inherit;
+}
+
+.lib-search__folder-chip-open svg {
+  flex: none;
 }
 
 .lib-search__folder-chip-open span {
@@ -2051,26 +2033,20 @@
   white-space: nowrap;
 }
 
-.lib-search__folder-chip-open:hover {
-  color: var(--text-1);
-}
-
 .lib-search__folder-chip-clear {
   display: grid;
+  flex: none;
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-sm);
+  border-radius: 50%;
   color: inherit;
   font-size: var(--text-sm);
-  transition:
-    background-color var(--motion-fast),
-    color var(--motion-fast);
+  transition: background-color var(--motion-fast);
 }
 
 .lib-search__folder-chip-clear:hover {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--accent-soft-hover);
 }
 
 .lib-search__summary {
@@ -2112,11 +2088,8 @@
 }
 
 .lib-search__empty {
-  display: grid;
-  place-items: center;
-  height: 220px;
-  font-size: var(--text-sm);
-  color: var(--text-3);
+  height: auto;
+  min-height: 420px;
 }
 
 /* ---- M3.4 筛选浮层（锚工具栏岛下方） ---- */
@@ -2134,11 +2107,11 @@
 
 .lib-filter {
   position: fixed;
-  top: calc(var(--topbar-h) + 108px);
+  top: var(--lib-pop-top);
   left: 50%;
   transform: translateX(-50%);
   width: min(720px, calc(100vw - var(--space-8)));
-  max-height: calc(100vh - var(--topbar-h) - 130px);
+  max-height: calc(100vh - var(--lib-pop-top) - 16px);
   overflow-y: auto;
   padding: var(--space-4);
   background: var(--bg-elevated);
@@ -2236,9 +2209,9 @@
 }
 
 .lib-tagcloud__chip.is-active {
-  background: var(--accent);
+  background: var(--select-bg);
   border-color: var(--accent);
-  color: var(--on-accent);
+  color: var(--select-fg);
 }
 
 .lib-filter__color-trays {
@@ -2839,7 +2812,7 @@
 }
 
 .lib-cell__reasons {
-  font-size: var(--text-xs);
+  font-size: 11px;
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2878,13 +2851,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lib-page,
-  .lib-empty__btn,
   .lib-cell__overlay,
   .lib-cell__check,
   .lib-batchpanel,
   .lib-batchpanel__handle,
   .lib-toolbar__btn,
-  .lib-toolbar__select,
+  .lib-toolbar__quiet,
+  .lib-toolbar__library,
   .lib-registry__row button,
   .lib-scan__bar,
   .lib-prompt,
@@ -2915,20 +2888,7 @@
   white-space: nowrap;
 }
 
-/* ---- M3.5.2 设置面板（锚工具栏岛下方右侧，齿轮 rect 定位） ---- */
-
-.lib-toolbar__btn--gear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-1) var(--space-2);
-}
-
-.lib-toolbar__btn--gear.is-active {
-  background: var(--accent-weak);
-  border-color: var(--accent);
-  color: var(--accent);
-}
+/* ---- M3.5.2 设置面板（锚工具栏岛下方左侧，工具栏 rect 定位） ---- */
 
 .lib-settings__layer {
   position: fixed;
@@ -3214,8 +3174,8 @@
   padding: 0 var(--space-2);
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--select-bg);
+  color: var(--select-fg);
   font-size: var(--text-xs);
   cursor: pointer;
   transition:
@@ -3250,7 +3210,7 @@
 }
 
 .lib-settings__check input {
-  accent-color: var(--accent);
+  accent-color: var(--check);
 }
 
 .lib-settings__vocabs {
@@ -3319,11 +3279,11 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 28px;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--bg-app);
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-md);
+  background: var(--m3-surface-sunken);
   color: var(--text-1);
   font-size: var(--text-xs);
   font-family: inherit;
@@ -4029,8 +3989,8 @@
 /* ---- 以图搜图（2026-09-24）：搜索框内粘贴图缩略 chip ---- */
 .lib-search__img-chip {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--radius-sm, 4px);
   overflow: hidden;
   border: 1px solid var(--line, rgb(0 0 0 / 10%));
@@ -4081,6 +4041,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-float);
   overflow-y: auto;
@@ -4674,15 +4635,15 @@
 .lib-refine__chip.is-selected {
   border-style: solid;
   border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--select-bg);
+  color: var(--select-fg);
   padding-right: 8px;
 }
 
 .lib-refine__chip.is-selected:hover {
-  background: var(--accent);
+  background: var(--select-bg);
   border-color: var(--accent);
-  color: var(--on-accent);
+  color: var(--select-fg);
   opacity: 0.9;
 }
 
@@ -4702,8 +4663,8 @@
 }
 
 .lib-refine__chip.is-selected .lib-refine__chip-cat {
-  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
-  color: var(--on-accent);
+  background: color-mix(in srgb, var(--select-fg) 16%, transparent);
+  color: var(--select-fg);
 }
 
 .lib-refine__chip-dot {
@@ -4732,7 +4693,7 @@
 
 .lib-refine__chip.is-selected:hover .lib-refine__chip-x {
   opacity: 1;
-  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--select-fg) 16%, transparent);
 }
 
 .lib-refine__chip:not(.is-selected):hover .lib-refine__chip-cat {
@@ -4745,10 +4706,9 @@
 .lib-refine__toggle:focus-visible,
 .lib-refine__neg-btn:focus-visible,
 .lib-refine__hit--link:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-
 
 /* ============================================================================
  * 本地二次元角色小模型 + 视觉向量 + 捞同角色兜底工作台（全 token 双主题）
@@ -5150,7 +5110,7 @@
   bottom: 6px;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-elevated) 86%, transparent);
+  background: color-mix(in srgb, var(--glass-tint) 86%, transparent);
   color: var(--text-readout, var(--text-1));
   font-family: var(--font-mono);
   font-size: 11px;
@@ -5165,7 +5125,7 @@
   height: 20px;
   border-radius: 50%;
   border: 1.5px solid var(--line);
-  background: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+  background: color-mix(in srgb, var(--glass-tint) 80%, transparent);
   color: var(--on-accent);
   display: inline-flex;
   align-items: center;
@@ -5185,7 +5145,7 @@
   height: 22px;
   border-radius: 50%;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+  background: color-mix(in srgb, var(--glass-tint) 84%, transparent);
   color: var(--text-2);
   display: inline-flex;
   align-items: center;

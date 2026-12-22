@@ -1,10 +1,11 @@
 /* ============================================================
-   YuanShe ToolKit · Design Tokens（M3 Expressive · 冷静蓝/靛青试验版）
-   外层浮壳：半透磨砂玻璃（保留空间悬浮感）
-   内部层级：Material 3 Expressive 四层色调表面
-   （shell → surface 分组卡 → surface-raised 抬起控件 / surface-sunken 凹槽轨道）
-   主色调：冷静蓝/靛青系（摄影参考友好、不抢画面色彩）
-   主题经 <html data-theme="dark|light"> 切换（见 app/theme.ts）。
+   YuanShe ToolKit · Design Tokens（暗房玻璃 · 实验版）
+   大量深灰：底、栏、卡片全部是无色相的灰，图片周围不放颜色
+   中量玻璃：凡是浮在内容上的层共用一种玻璃（bg-elevated + glass-blur + shadow-float）
+   少量荧光：实心 accent 只给主操作、开关与进度；选中态用 select-*（淡底 + 荧光字）
+   边框：只有一级极淡的发丝线，层次靠明度和玻璃高光，不靠描边
+   变量名沿用 --m3-*，避免牵动图库样式
+   主题经 <html data-theme="dark|light"> 切换，深色为默认（见 app/theme.ts）。
    ============================================================ */
 
 /* ---- 主题无关：字体 / 字阶 / 圆角 / 间距 / 动效 / 骨架 ---- */
@@ -13,8 +14,8 @@
   --font-ui:
     "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei",
     system-ui, sans-serif;
-  --font-display:
-    "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+  /* 标题与正文同一字族，靠字号与字重（600）拉开层次 */
+  --font-display: var(--font-ui);
   --font-mono:
     "JetBrains Mono", "SF Mono", Consolas, "Courier New", monospace;
 
@@ -26,16 +27,14 @@
   --text-xl: 20px;
   --text-2xl: 28px;
 
-  /* 圆角（M3 Expressive 大圆角体系） */
-  --radius-sm: 6px;
-  --radius-md: 10px;
+  /* 圆角：控件 pill / 字段与选项 md / 分组卡 card / 浮层 xl；空状态插画用 paper */
+  --radius-sm: 8px;
+  --radius-md: 12px;
   --radius-lg: 16px;
-  --radius-xl: 24px;
-  --radius-card: 16px;
+  --radius-xl: 22px;
+  --radius-card: 14px;
+  --radius-paper: 18px;
   --radius-pill: 999px;
-
-  /* 空间玻璃：外层浮壳 backdrop 模糊（不支持时由文末 @supports 回落实色） */
-  --glass-blur: saturate(180%) blur(24px);
 
   /* 间距（基数 4px） */
   --space-1: 4px;
@@ -57,121 +56,181 @@
   --statusbar-h: 28px;
 }
 
-/* ---- 浅色（默认：冷静雪花石 + 钴蓝/靛紫/青绿/星金 M3 Expressive） ---- */
+/* ---- 深色（默认） ---- */
 :root,
-[data-theme="light"] {
-  /* 基础表面（轻磨砂中性雪花石外壳 + 清晰四层实色内容阶梯） */
-  --bg-app: #f2f4f8; /* 应用底色（近中性微冷灰白，衬托纯白分组卡、不偏蓝） */
-  --bg-panel: rgb(242 244 249 / 80%); /* 面板外壳（轻磨砂） */
-  --bg-elevated: rgb(246 247 251 / 86%); /* 浮层外壳（轻磨砂） */
-  --line: rgb(24 32 52 / 9%); /* 柔和细线 */
-  --shadow-float: 0 14px 40px rgb(15 22 40 / 14%), 0 2px 8px rgb(15 22 40 / 6%);
+[data-theme="dark"] {
+  color-scheme: dark; /* 勾选框、滚动条等原生控件跟随主题 */
 
-  /* M3 Expressive 四层表面系统（拉大壳 → 卡 → 凹槽 / 抬起控件的明暗阶差） */
-  --m3-shell: rgb(241 243 248 / 86%); /* 半透磨砂外壳（中性冷白，与纯白卡自然分层） */
-  --m3-shell-glow: radial-gradient(
-    120% 55% at 25% 0%,
-    rgb(66 116 255 / 7%) 0%,
-    rgb(118 106 245 / 3%) 45%,
-    transparent 76%
-  );
-  --m3-surface: #ffffff; /* 内部独立实色分组圆角卡（纯白抬起） */
-  --m3-surface-alt: #f0f2f7; /* 卡内次级控件/芯片未选态 */
-  --m3-surface-raised: #ffffff; /* 凹槽内抬起滑块 / 聚焦输入框 / 激活图标格 */
-  --m3-surface-sunken: #e5e9f2; /* 明显下凹轨道（分段底槽 / 滑轨 / 预览井） */
-  --m3-border: rgb(24 34 58 / 10%); /* 卡片清晰描边 */
-  --m3-border-strong: rgb(24 34 58 / 20%); /* 控件强调边框 */
-  --m3-rim: inset 0 1px 0 rgb(255 255 255 / 85%); /* 顶缘高光 */
-  --m3-inset: inset 0 1px 3px rgb(18 32 64 / 9%); /* 凹槽内阴影 */
-  --m3-shadow-card: 0 1px 2px rgb(15 28 58 / 6%), 0 4px 12px rgb(15 28 58 / 4%);
-  --m3-shadow-btn: 0 1px 2px rgb(15 28 58 / 8%), 0 1px 1px rgb(15 28 58 / 4%);
-  --m3-shadow-pill: 0 2px 6px rgb(15 28 58 / 13%), 0 1px 2px rgb(15 28 58 / 6%);
-  --m3-shadow-float: 0 16px 44px rgb(15 28 58 / 17%), 0 3px 10px rgb(15 28 58 / 7%);
+  /* 底与栏：无色相深灰（bg-app 同时是画布导出 PNG 的底色） */
+  --bg-app: #1f1f20;
+  --chrome: #171718;
+  --bg-panel: #262628; /* 实色：导出取色带图片时会读它，不能半透明 */
+  --bg-glass-soft: rgb(12 12 13 / 42%);
+  --line: rgb(255 255 255 / 8%);
 
-  /* 色彩：文字（深岩灰墨色，对比度充足） */
-  --text-1: #141a26; /* 主文字 */
-  --text-2: #465269; /* 次文字 */
-  --text-3: #7d89a0; /* 弱提示 */
+  /* 玻璃：深灰薄层 + 斜向高光 + 背后模糊。先压暗背后再叠色，亮图上的字也读得清 */
+  --glass-tint: rgb(46 46 49 / 72%);
+  --glass-sheen: linear-gradient(150deg, rgb(255 255 255 / 9%), rgb(255 255 255 / 0%) 38%, rgb(255 255 255 / 0%) 72%, rgb(255 255 255 / 4%));
+  --glass-blur: blur(22px) saturate(1.9) brightness(0.48);
+  --glass-rim: inset 1px 1px 0 -0.5px rgb(255 255 255 / 24%), inset -1px -1px 0 -0.5px rgb(255 255 255 / 9%);
+  --bg-elevated: var(--glass-sheen), var(--glass-tint);
 
-  /* 色彩：主色（Expressive 靛钴蓝 — 统一全站按钮与控件色相） */
-  --accent: #325ce8;
-  --accent-hover: #254ed8;
-  --accent-pressed: #1d40bc;
-  --accent-soft: #dce5ff; /* 饱满清爽的靛蓝 Tonal 容器（参考 M3 Expressive Preview/Filter） */
-  --accent-soft-hover: #ccd8ff;
-  --on-accent-soft: #18347a;
-  --accent-weak: rgb(50 92 232 / 14%);
-  --on-accent: #ffffff;
+  /* 磨砂颗粒：黑白各半的细噪点，平均亮度不变，叠在玻璃最上层 */
+  --glass-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='3' intercept='-1'/%3E%3CfeFuncG type='linear' slope='3' intercept='-1'/%3E%3CfeFuncB type='linear' slope='3' intercept='-1'/%3E%3CfeFuncA type='linear' slope='0' intercept='.06'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* 大面积用的颗粒：浓度减半，否则整片看着发脏 */
+  --glass-grain-soft: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='3' intercept='-1'/%3E%3CfeFuncG type='linear' slope='3' intercept='-1'/%3E%3CfeFuncB type='linear' slope='3' intercept='-1'/%3E%3CfeFuncA type='linear' slope='0' intercept='.03'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 
-  /* M3 Expressive 五意图按钮令牌（无描边纯色块明度与饱和度区分层级） */
-  --btn-primary-bg: #325ce8;
-  --btn-primary-hover: #254ed8;
-  --btn-primary-pressed: #1d40bc;
-  --btn-primary-fg: #ffffff;
+  /* 压在图片上的小块磨砂玻璃（悬停条、逼近按钮）：两个主题共用，字色固定 */
+  --media-tint: rgb(60 60 64 / 42%);
+  --media-glass: var(--glass-grain), var(--media-tint);
+  --media-blur: blur(14px) saturate(1.4) brightness(0.52);
+  --media-edge: inset 0 0 10px rgb(255 255 255 / 7%), 0 6px 18px rgb(0 0 0 / 20%);
+  /* 半透明白：让字退后一点。87% 是下限，再淡在纯白图片上就低于 4.5:1 */
+  --media-fg: rgb(255 255 255 / 87%);
+  --media-fg-2: var(--media-fg);
+  --media-accent: #d9ff2f;
+  --media-on-accent: #171a05;
+  --media-hover: rgb(255 255 255 / 12%);
+  --media-select: rgb(217 255 47 / 18%);
+  --media-danger: #ffb9a2;
 
-  --btn-tonal-bg: #dce5ff;
-  --btn-tonal-hover: #ccd8ff;
-  --btn-tonal-pressed: #bccbfc;
-  --btn-tonal-fg: #18347a;
+  /* 顶栏当前页：玻璃后面的荧光小图形，两个主题共用 */
+  --tab-mark-hi: #f3ffb0;
+  --tab-mark-mid: #d3f92a;
+  --tab-mark-lo: #8fc40f;
+  --tab-mark-fold: #6f9c0c;
+  --tab-mark-slice: #82ae12;
+  /* 图库相片：山两个主题共用；深色主题是淡蓝月牙，浅色主题是橙色太阳 */
+  --tab-mark-hill: #90bf1c;
+  --tab-mark-sun: transparent;
+  --tab-mark-moon: #7ab8ff;
+  /* 盖在上面的磨砂玻璃：左侧厚、右端薄。深色是烟灰玻璃白字 */
+  --tab-bg:
+    var(--glass-grain),
+    linear-gradient(180deg, rgb(255 255 255 / 9%), transparent 60%),
+    linear-gradient(97deg, rgb(34 34 38 / 64%) 55%, rgb(34 34 38 / 58%) 82%, rgb(34 34 38 / 16%));
+  --tab-blur: blur(1.1px) saturate(1.5) brightness(0.86);
+  --tab-edge: inset 0 0 5px rgb(255 255 255 / 14%), 0 2px 6px rgb(0 0 0 / 16%);
+  --tab-fg: #fff;
+  --shadow-float: var(--glass-rim), 0 16px 40px rgb(0 0 0 / 42%), 0 2px 8px rgb(0 0 0 / 26%);
 
-  --btn-subtle-bg: #e7edf9;
-  --btn-subtle-hover: #dce5ff;
-  --btn-subtle-pressed: #cfdbfa;
-  --btn-subtle-fg: #233457;
+  /* 浮层内的层级：玻璃壳 → 压暗的卡片 → 凹槽 / 抬起 */
+  --m3-shell: var(--glass-tint);
+  --m3-shell-glow: var(--glass-sheen);
+  --m3-surface: rgb(14 14 15 / 46%);
+  --m3-surface-alt: rgb(255 255 255 / 6%);
+  --m3-surface-raised: #48484c;
+  --m3-surface-sunken: rgb(0 0 0 / 34%);
+  --m3-border: rgb(255 255 255 / 5%);
+  --m3-border-strong: rgb(255 255 255 / 16%);
+  --m3-rim: 0 0 #0000;
+  --m3-inset: 0 0 #0000;
+  --m3-shadow-card: 0 0 #0000;
+  --m3-shadow-btn: 0 1px 2px rgb(0 0 0 / 26%);
+  --m3-shadow-pill: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 4px rgb(0 0 0 / 34%);
+  --m3-shadow-float: var(--shadow-float);
 
-  --btn-ghost-fg: #2b54d6;
-  --btn-ghost-hover-bg: rgb(50 92 232 / 10%);
+  /* 文字 */
+  --text-1: #f2f2f3;
+  --text-2: #bdbdc2;
+  --text-3: #b0b0b6;
+  --text-title: #f2f2f3;
+  --text-readout: #bdbdc2;
 
-  --btn-danger-bg: #de3e3a;
-  --btn-danger-hover: #c9302c;
-  --btn-danger-pressed: #b32622;
-  --btn-danger-fg: #ffffff;
+  /* 荧光黄绿：全局唯一的高饱和色 */
+  --accent: #d9ff2f;
+  /* 详情页影调图：明度 / 饱和度两条曲线 */
+  --tone-luma: var(--text-2);
+  --tone-sat: #d9ff2f;
+  --accent-hover: #e3ff62;
+  --accent-pressed: #c3e81f;
+  --on-accent: #171a05;
+  /* 选中：淡底 + 荧光字 */
+  --select-bg: rgb(217 255 47 / 13%);
+  --select-hover: rgb(217 255 47 / 20%);
+  --select-fg: #d9ff2f;
+  /* 选中的选项卡片：磨砂玻璃，荧光点压在下面。比顶栏页签的玻璃亮，因为设置面板本身比顶栏亮 */
+  --tile-on-bg:
+    var(--glass-grain),
+    linear-gradient(180deg, rgb(255 255 255 / 10%), transparent 70%),
+    linear-gradient(97deg, rgb(104 104 111 / 46%) 50%, rgb(104 104 111 / 34%));
+  --tile-blur: blur(2.4px) saturate(1.4);
+  --tile-edge: inset 0 0 6px rgb(255 255 255 / 9%), 0 2px 6px rgb(0 0 0 / 22%);
+  --tile-on-fg: #fff;
+  /* 图库详情页右栏：一整块磨砂底，不分卡片，用细线分组（design.md §10.7） */
+  --side-bg: var(--glass-grain-soft), linear-gradient(180deg, #2b2b2e, #232325 60%);
+  --side-edge: inset 0 0 12px rgb(255 255 255 / 4%);
+  --side-line: rgb(255 255 255 / 7%);
+  /* 弱强调一律中性灰，不再带色 */
+  --accent-soft: rgb(255 255 255 / 11%);
+  --accent-soft-hover: rgb(255 255 255 / 16%);
+  --on-accent-soft: #f2f2f3;
+  --accent-weak: rgb(255 255 255 / 8%);
+  --check: #d2d2d6;
+  --knob: #c9c9ce;
 
-  --btn-disabled-bg: #e4e9f3;
-  --btn-disabled-fg: #8c97ae;
+  /* 主操作：同一视图最多一个 */
+  --btn-primary-bg: #d9ff2f;
+  --btn-primary-hover: #e3ff62;
+  --btn-primary-pressed: #c3e81f;
+  --btn-primary-fg: #171a05;
+  --btn-primary-shadow: 0 4px 20px rgb(217 255 47 / 18%);
 
-  /* M3 Expressive 徽章与状态胶囊（对应 Default / New / Stable / Beta / Failed） */
-  --badge-neutral-bg: #e6ecf7;
-  --badge-neutral-fg: #2c3b59;
+  /* 其余按钮 */
+  --btn-tonal-bg: rgb(255 255 255 / 13%);
+  --btn-tonal-hover: rgb(255 255 255 / 18%);
+  --btn-tonal-pressed: rgb(255 255 255 / 9%);
+  --btn-tonal-fg: #f2f2f3;
+  --btn-subtle-bg: rgb(255 255 255 / 7%);
+  --btn-subtle-hover: rgb(255 255 255 / 13%);
+  --btn-subtle-pressed: rgb(255 255 255 / 17%);
+  --btn-subtle-fg: #e4e4e7;
+  --btn-ghost-fg: #e4e4e7;
+  --btn-ghost-hover-bg: rgb(255 255 255 / 9%);
+  --btn-danger-bg: #ff6a3d;
+  --btn-danger-hover: #ff8058;
+  --btn-danger-pressed: #ee5a2e;
+  --btn-danger-fg: #2a0b02;
+  --btn-disabled-bg: rgb(255 255 255 / 5%);
+  --btn-disabled-fg: #85858b;
+  --badge-neutral-bg: rgb(255 255 255 / 8%);
+  --badge-neutral-fg: #d2d2d6;
 
-  /* 色彩：邻近靛蓝次强调（与主色相保持同系和谐，不跳脱） */
-  --iris: #4c56e0;
-  --iris-soft: #e3e6ff;
-  --iris-soft-hover: #d4d9ff;
-  --on-iris-soft: #28308f;
+  /* 次强调（识图、角色标签）与本地零费标识：压到接近灰 */
+  --iris: #a9bac6;
+  --iris-soft: rgb(169 186 198 / 14%);
+  --iris-soft-hover: rgb(169 186 198 / 21%);
+  --on-iris-soft: #d3dde4;
+  --teal: #9cc0a8;
+  --teal-soft: rgb(156 192 168 / 14%);
+  --teal-soft-hover: rgb(156 192 168 / 21%);
+  --on-teal-soft: #cbdfd2;
 
-  /* 色彩：状态青绿（鲜明翠绿/青绿点缀，用于完成态与本地零费标识） */
-  --teal: #0d9488;
-  --teal-soft: #ccfbf1;
-  --teal-soft-hover: #b2f5ea;
-  --on-teal-soft: #0f766e;
+  /* 语义色 */
+  --star: #f3c84f;
+  --star-soft: rgb(243 200 79 / 15%);
+  --on-star-soft: #f8dc90;
+  --danger: #ff8a66;
+  --danger-soft: rgb(255 106 61 / 15%);
+  --on-danger-soft: #ffb9a2;
+  --success: #6fcf97;
+  --success-soft: rgb(111 207 151 / 13%);
+  --on-success-soft: #b0e3c6;
+  --warning: #f3c84f;
+  --warning-soft: rgb(243 200 79 / 15%);
+  --on-warning-soft: #f8dc90;
+  --ok: #6fcf97;
 
-  /* 色彩：星标暖金（与 Beta 徽章同系，用于标星点睛） */
-  --star: #d97706;
-  --star-soft: #fceac2;
-  --on-star-soft: #6e4700;
+  /* 画布点阵 */
+  --canvas-grid-dot: rgb(255 255 255 / 13%);
 
-  /* 语义色（高饱和状态点 + 无描边 Tonal 容器） */
-  --danger: #d63a37;
-  --danger-soft: #fce2e0;
-  --on-danger-soft: #8c1d1a;
-  --success: #16a34a;
-  --success-soft: #dcfce7;
-  --on-success-soft: #15803d;
-  --warning: #d97706;
-  --warning-soft: #fceac2;
-  --on-warning-soft: #6e4700;
-  --ok: #16a34a;
-
-  /* 画布（M1） */
-  --canvas-grid-dot: #c3ccd9;
-
-  /* 色彩：标题与读数 */
-  --text-title: #141a26;
-  --text-readout: #324468;
-
-  /* 二级玻璃材质（兼容既有组件） */
-  --bg-glass-soft: rgb(255 255 255 / 72%);
+  /* 空状态插画：灰阶山影，每张只有一处荧光 */
+  --scene-sky: #323235;
+  --scene-far: #47474b;
+  --scene-mid: #2a2a2c;
+  --scene-near: #19191a;
+  --scene-paper: #d6d6da;
+  --scene-mark: #d9ff2f;
 
   /* 实验室（M4）直方图通道 */
   --lab-hist-r: rgb(216 64 52 / 50%);
@@ -179,119 +238,141 @@
   --lab-hist-b: rgb(64 128 224 / 50%);
 }
 
-/* ---- 深色（#1e1e1e 暗房中性灰底 + 清晰四层石墨表面 + M3 靛钴蓝/鲜翠绿配色） ---- */
-[data-theme="dark"] {
-  /* 基础表面（暗房 #1e1e1e 基准明度，中性无蓝偏，最适合评判照片光影） */
-  --bg-app: #1e1e1e;
-  --bg-panel: rgb(36 37 42 / 86%);
-  --bg-elevated: rgb(43 45 51 / 90%);
-  --line: rgb(255 255 255 / 9%);
-  --shadow-float: 0 18px 48px rgb(0 0 0 / 52%), 0 3px 12px rgb(0 0 0 / 32%);
+/* ---- 浅色（同一套结构的亮面：荧光色在白底上不可读，改由炭黑承担选中与焦点） ---- */
+[data-theme="light"] {
+  color-scheme: light;
 
-  /* M3 Expressive 四层表面系统（围绕 #1e1e1e 清晰拉升壳 → 卡 → 控件，下压凹槽） */
-  --m3-shell: rgb(36 37 42 / 88%); /* 半透磨砂外壳（略高于 #1e1e1e 底面） */
-  --m3-shell-glow: radial-gradient(
-    120% 50% at 25% 0%,
-    rgb(168 199 250 / 5%) 0%,
-    transparent 72%
-  );
-  --m3-surface: #2b2d33; /* 独立实色分组卡（清晰抬起，中性微冷石墨灰） */
-  --m3-surface-alt: #33363e; /* 卡内嵌套区块 / 列表项 */
-  --m3-surface-raised: #3c404a; /* 抬起滑块 / 聚焦输入框 */
-  --m3-surface-sunken: #16171a; /* 明显下凹轨道/槽/搜索井（深于 #1e1e1e 与卡片） */
-  --m3-border: rgb(255 255 255 / 9%); /* 柔和亮银细边 */
-  --m3-border-strong: rgb(255 255 255 / 18%); /* 强调描边 */
-  --m3-rim: inset 0 1px 0 rgb(255 255 255 / 7%); /* 顶缘微高光 */
-  --m3-inset: inset 0 1px 4px rgb(0 0 0 / 42%); /* 凹槽内阴影 */
-  --m3-shadow-card: 0 2px 6px rgb(0 0 0 / 28%), 0 6px 16px rgb(0 0 0 / 16%);
-  --m3-shadow-btn: 0 1px 3px rgb(0 0 0 / 26%);
-  --m3-shadow-pill: 0 2px 8px rgb(0 0 0 / 38%);
-  --m3-shadow-float: 0 20px 52px rgb(0 0 0 / 54%), 0 4px 14px rgb(0 0 0 / 34%);
+  /* 底与栏 */
+  --bg-app: #ebebec;
+  --chrome: #dfdfe1;
+  --bg-panel: #f5f5f6;
+  --bg-glass-soft: rgb(255 255 255 / 62%);
+  --line: rgb(20 20 22 / 10%);
 
-  /* 色彩：文字 */
-  --text-1: #f0f2f7;
-  --text-2: #adb3c0;
-  --text-3: #787f8f;
+  /* 玻璃 */
+  --glass-tint: rgb(248 248 249 / 80%);
+  --glass-sheen: linear-gradient(150deg, rgb(255 255 255 / 70%), rgb(255 255 255 / 0%) 42%, rgb(255 255 255 / 0%) 74%, rgb(255 255 255 / 40%));
+  --glass-blur: blur(22px) saturate(1.5) brightness(1.25);
+  --glass-rim: inset 1px 1px 0 -0.5px rgb(255 255 255 / 95%), inset -1px -1px 0 -0.5px rgb(255 255 255 / 60%);
+  --bg-elevated: var(--glass-sheen), var(--glass-tint);
 
-  /* 色彩：主色（M3 Expressive 清爽天雾钴蓝 — 统一全站按钮与控件色相） */
-  --accent: #a8c7fa;
-  --accent-hover: #bed6fc;
-  --accent-pressed: #8fb6f8;
-  --accent-soft: #2a3e66; /* 清爽饱满的钴蓝 Tonal 容器（参考 Preview / Filter / New） */
-  --accent-soft-hover: #354e7f;
-  --on-accent-soft: #d3e3fd;
-  --accent-weak: rgb(168 199 250 / 18%);
-  --on-accent: #062e6f;
+  /* 顶栏当前页：亮灰玻璃黑字（白字在这种亮度上读不清） */
+  --tab-bg:
+    var(--glass-grain),
+    linear-gradient(97deg, rgb(238 238 241 / 70%) 45%, rgb(238 238 241 / 52%) 80%, rgb(238 238 241 / 26%));
+  --tab-blur: blur(1.1px) saturate(1.3);
+  --tab-edge: inset 0 0 5px rgb(255 255 255 / 40%), 0 1px 5px rgb(20 20 22 / 14%);
+  --tab-fg: #19191b;
+  --shadow-float: var(--glass-rim), 0 14px 34px rgb(20 20 22 / 15%), 0 2px 6px rgb(20 20 22 / 8%);
 
-  /* M3 Expressive 五意图按钮令牌（无描边纯色块明度与饱和度确立层级） */
-  --btn-primary-bg: #a8c7fa;
-  --btn-primary-hover: #bed6fc;
-  --btn-primary-pressed: #8fb6f8;
-  --btn-primary-fg: #062e6f;
+  /* 浮层内的层级 */
+  --m3-shell: var(--glass-tint);
+  --m3-shell-glow: var(--glass-sheen);
+  --m3-surface: rgb(255 255 255 / 72%);
+  --m3-surface-alt: rgb(20 20 22 / 5%);
+  --m3-surface-raised: #ffffff;
+  --m3-surface-sunken: rgb(20 20 22 / 8%);
+  --m3-border: rgb(20 20 22 / 7%);
+  --m3-border-strong: rgb(20 20 22 / 20%);
+  --m3-rim: 0 0 #0000;
+  --m3-inset: 0 0 #0000;
+  --m3-shadow-card: 0 0 #0000;
+  --m3-shadow-btn: 0 1px 2px rgb(20 20 22 / 10%);
+  --m3-shadow-pill: 0 1px 3px rgb(20 20 22 / 20%);
+  --m3-shadow-float: var(--shadow-float);
 
-  --btn-tonal-bg: #2a3e66;
-  --btn-tonal-hover: #354e7f;
-  --btn-tonal-pressed: #233457;
-  --btn-tonal-fg: #d3e3fd;
+  /* 文字 */
+  --text-1: #19191b;
+  --text-2: #47474c;
+  --text-3: #525257;
+  --text-title: #19191b;
+  --text-readout: #47474c;
 
-  --btn-subtle-bg: #363942;
-  --btn-subtle-hover: #2a3e66;
-  --btn-subtle-pressed: #233457;
-  --btn-subtle-fg: #e2e6ef;
+  /* 选中 / 焦点：炭黑，字用荧光 */
+  --accent: #2b2b2e;
+  --tone-sat: #6f9c0c;
+  --accent-hover: #3a3a3e;
+  --accent-pressed: #19191b;
+  --on-accent: #d9ff2f;
+  --select-bg: #2b2b2e;
+  --select-hover: #3a3a3e;
+  --select-fg: #d9ff2f;
+  --tile-on-bg: #2b2b2e;
+  --tile-on-fg: #f2f2f3;
+  --tab-mark-sun: #f39a45;
+  --tab-mark-moon: transparent;
+  --side-bg: var(--glass-grain-soft), linear-gradient(180deg, #fcfcfd, #f5f5f7 60%);
+  --side-edge: 0 0 #0000;
+  --side-line: rgb(20 20 22 / 9%);
+  --accent-soft: rgb(20 20 22 / 10%);
+  --accent-soft-hover: rgb(20 20 22 / 15%);
+  --on-accent-soft: #19191b;
+  --accent-weak: rgb(20 20 22 / 8%);
+  --check: #2b2b2e;
+  --knob: #ffffff;
 
-  --btn-ghost-fg: #a8c7fa;
-  --btn-ghost-hover-bg: rgb(168 199 250 / 12%);
+  /* 主操作 */
+  --btn-primary-bg: #d3f92a;
+  --btn-primary-hover: #dcff48;
+  --btn-primary-pressed: #c1e61d;
+  --btn-primary-fg: #171a05;
+  --btn-primary-shadow: inset 0 0 0 1px rgb(20 20 22 / 10%), 0 2px 8px rgb(20 20 22 / 12%);
 
-  --btn-danger-bg: #f2b8b5;
-  --btn-danger-hover: #f7cac7;
-  --btn-danger-pressed: #e8a29e;
-  --btn-danger-fg: #530d12;
+  /* 其余按钮 */
+  --btn-tonal-bg: rgb(20 20 22 / 11%);
+  --btn-tonal-hover: rgb(20 20 22 / 16%);
+  --btn-tonal-pressed: rgb(20 20 22 / 21%);
+  --btn-tonal-fg: #19191b;
+  --btn-subtle-bg: rgb(20 20 22 / 6%);
+  --btn-subtle-hover: rgb(20 20 22 / 11%);
+  --btn-subtle-pressed: rgb(20 20 22 / 16%);
+  --btn-subtle-fg: #2b2b2e;
+  --btn-ghost-fg: #2b2b2e;
+  --btn-ghost-hover-bg: rgb(20 20 22 / 7%);
+  --btn-danger-bg: #c23b12;
+  --btn-danger-hover: #a9320e;
+  --btn-danger-pressed: #902a0b;
+  --btn-danger-fg: #ffffff;
+  --btn-disabled-bg: rgb(20 20 22 / 5%);
+  --btn-disabled-fg: #8a8a90;
+  --badge-neutral-bg: rgb(20 20 22 / 7%);
+  --badge-neutral-fg: #3a3a3e;
 
-  --btn-disabled-bg: #212328;
-  --btn-disabled-fg: #6b717e;
+  /* 次强调与本地零费标识 */
+  --iris: #4d6473;
+  --iris-soft: #dde3e7;
+  --iris-soft-hover: #cfd8de;
+  --on-iris-soft: #2c3e4a;
+  --teal: #43705a;
+  --teal-soft: #dce6e0;
+  --teal-soft-hover: #cddbd3;
+  --on-teal-soft: #274737;
 
-  /* M3 Expressive 徽章与状态胶囊（对应 Default / New / Stable / Beta / Failed） */
-  --badge-neutral-bg: #1c1e23;
-  --badge-neutral-fg: #cfd5e2;
+  /* 语义色 */
+  --star: #a87400;
+  --star-soft: #f3e6c4;
+  --on-star-soft: #5c3f00;
+  --danger: #b93610;
+  --danger-soft: #f6ddd4;
+  --on-danger-soft: #7d240a;
+  --success: #2c8a5a;
+  --success-soft: #d8e8df;
+  --on-success-soft: #1d5438;
+  --warning: #a87400;
+  --warning-soft: #f3e6c4;
+  --on-warning-soft: #5c3f00;
+  --ok: #2c8a5a;
 
-  /* 色彩：邻近靛紫蓝（与主色相紧贴，保持整体色调统一） */
-  --iris: #b8c0ff;
-  --iris-soft: #313a66;
-  --iris-soft-hover: #3c477d;
-  --on-iris-soft: #dde2ff;
+  /* 画布点阵 */
+  --canvas-grid-dot: #c4c4c7;
 
-  /* 色彩：状态青绿（鲜明翠绿点 + 清透半透绿底，不发闷） */
-  --teal: #2dd4a8;
-  --teal-soft: rgb(45 212 168 / 16%);
-  --teal-soft-hover: rgb(45 212 168 / 24%);
-  --on-teal-soft: #5eead0;
-
-  /* 色彩：星标香槟金（清透淡金微光，彻底告别发脏的暗棕色） */
-  --star: #ffd15c;
-  --star-soft: rgb(255 209 92 / 15%);
-  --on-star-soft: #ffe08a;
-
-  /* 语义色（鲜明状态点 + 清透半透 Tonal 徽章容器，无浑浊暗棕/暗褐） */
-  --danger: #f2b8b5;
-  --danger-soft: rgb(242 139 130 / 16%);
-  --on-danger-soft: #f6aea9;
-  --success: #34d97b;
-  --success-soft: rgb(52 217 123 / 16%);
-  --on-success-soft: #6ef0a3;
-  --warning: #ffd15c;
-  --warning-soft: rgb(255 209 92 / 15%);
-  --on-warning-soft: #ffe08a;
-  --ok: #34d97b;
-
-  /* 标题与读数 */
-  --text-title: #eef3fc;
-  --text-readout: #9ec2ff;
-
-  /* 二级玻璃材质 */
-  --bg-glass-soft: rgb(255 255 255 / 9%);
-
-  /* 画布（M1） */
-  --canvas-grid-dot: rgb(200 220 255 / 16%);
+  /* 空状态插画 */
+  --scene-sky: #d2d2d5;
+  --scene-far: #adadb2;
+  --scene-mid: #6f6f75;
+  --scene-near: #2b2b2e;
+  --scene-paper: #fafafb;
+  --scene-mark: #d3f92a;
 
   /* 实验室（M4）直方图通道 */
   --lab-hist-r: rgb(216 64 52 / 50%);
@@ -302,14 +383,11 @@
 /* ---- backdrop-filter 不支持时的实色回落（保可读性） ---- */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root,
-  [data-theme="light"] {
-    --bg-panel: #f4f7fc;
-    --bg-elevated: #f6f8fd;
-    --m3-shell: #f2f5fb;
-  }
   [data-theme="dark"] {
-    --bg-panel: #24252a;
-    --bg-elevated: #2b2d33;
-    --m3-shell: #24252a;
+    --glass-tint: #2a2a2c;
+    --media-tint: #3a3a3e;
+  }
+  [data-theme="light"] {
+    --glass-tint: #f5f5f6;
   }
 }

@@ -282,7 +282,7 @@ export function FilterBar() {
       <div className="lib-filter" onClick={(e) => e.stopPropagation()}>
         <header className="lib-m3-panel-head">
           <div className="lib-m3-panel-head__copy">
-            <h2 className="lib-m3-panel-head__title">高级筛选</h2>
+            <h2 className="lib-m3-panel-head__title">筛选</h2>
             <span className="lib-m3-panel-head__sub">
               组合标签、影调、画幅镜头与三托盘取色
             </span>
@@ -290,7 +290,7 @@ export function FilterBar() {
           <button
             type="button"
             className="lib-m3-icon-close"
-            aria-label="关闭高级筛选"
+            aria-label="关闭筛选"
             onClick={() => setFilterOpen(false)}
           >
             <svg

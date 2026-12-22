@@ -16,8 +16,8 @@
 
 .ystk-toast__item {
   max-width: min(480px, calc(100vw - var(--space-8)));
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-md);
+  padding: 10px 18px;
+  border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -39,11 +39,12 @@
   pointer-events: auto;
   margin-left: var(--space-3);
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--bg-panel);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
   color: var(--accent);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
 

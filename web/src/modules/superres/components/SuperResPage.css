@@ -1,42 +1,14 @@
-/* 图像超分页：玻璃卡片 + 实心选中态，全部走 design tokens（design.md §3/§5/§7） */
+/* 图像超分页：左侧是中性画面区，右侧是玻璃质感的设置面板（design.md §10） */
 
 .superres-page {
   /* 页面本身不再限宽：结果区要能吃满内容区宽度；上方表单列各自单独限宽居中 */
   max-width: none;
   margin: 0 auto;
-  padding: var(--space-8) var(--space-6) var(--space-10);
+  min-height: 100%;
+  padding: var(--space-5) var(--space-5) var(--space-8);
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
-}
-
-.superres-page__header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  /* 与表单列同宽同轴（结果区之外的区块维持原正文宽） */
-  width: 100%;
-  max-width: min(1600px, 100%);
-  margin-inline: auto;
-}
-
-.superres-page__code {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-  color: var(--text-readout);
-}
-
-.superres-page__header h1 {
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  color: var(--text-title);
-}
-
-.superres-page__header p {
-  font-size: var(--text-sm);
-  color: var(--text-2);
 }
 
 .superres-page__layout {
@@ -45,9 +17,10 @@
   max-width: min(1600px, 100%);
   margin-inline: auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 460px);
   gap: var(--space-5);
-  align-items: start;
+  align-items: stretch;
+  flex: 1;
 }
 
 .superres-card {
@@ -55,22 +28,36 @@
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-5);
-  background: var(--bg-panel);
+  background: var(--m3-shell);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-float);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  border-radius: var(--radius-xl);
   transition:
     background-color var(--motion-base),
     border-color var(--motion-base);
 }
 
 .superres-card h2 {
-  font-family: var(--font-ui);
-  font-size: var(--text-md);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
   font-weight: 600;
   color: var(--text-1);
+}
+
+/* 设置面板按内容定高，不跟着拖放区一起拉长 */
+.superres-card--settings {
+  align-self: start;
+}
+
+/* 原图与结果：图片周围不放颜色，直接落在画面区上 */
+.superres-card--source,
+.superres-card--result {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.superres-card--source h2 {
+  display: none;
 }
 
 .superres-dropzone {
@@ -79,10 +66,11 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 280px;
+  flex: 1;
+  min-height: 460px;
   padding: var(--space-6);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-md);
+  border: 2px dashed var(--m3-border-strong);
+  border-radius: var(--radius-xl);
   color: var(--text-2);
   text-align: center;
   cursor: pointer;
@@ -93,20 +81,13 @@
 }
 
 .superres-dropzone:hover,
+.superres-dropzone:focus-visible {
+  border-color: var(--accent);
+}
+
 .superres-dropzone.is-dragover {
   border-color: var(--accent);
-  color: var(--accent);
   background: var(--accent-weak);
-}
-
-.superres-dropzone strong {
-  font-size: var(--text-md);
-  color: var(--text-1);
-}
-
-.superres-dropzone span {
-  font-size: var(--text-xs);
-  color: var(--text-3);
 }
 
 .superres-card__image {
@@ -117,11 +98,8 @@
 
 .superres-card__image > img {
   width: 100%;
-  max-height: 300px;
+  max-height: min(64vh, 720px);
   object-fit: contain;
-  background: var(--bg-glass-soft);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
 }
 
 .superres-card__meta {
@@ -141,27 +119,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.superres-btn,
-.superres-download {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  color: var(--text-1);
-  transition:
-    color var(--motion-fast),
-    background-color var(--motion-fast);
-}
-
-.superres-btn:hover,
-.superres-download:hover {
-  color: var(--accent);
-  background: var(--accent-weak);
 }
 
 .superres-options {
@@ -205,30 +162,89 @@
   flex-direction: column;
   gap: 2px;
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--m3-border);
   border-radius: var(--radius-md);
+  background: var(--m3-surface);
   color: var(--text-2);
   text-align: left;
   transition:
     color var(--motion-fast),
     background-color var(--motion-fast),
-    border-color var(--motion-fast);
+    box-shadow var(--motion-fast);
 }
 
-.superres-option:hover {
+.superres-option:hover:not(:disabled) {
   color: var(--text-1);
-  background: var(--bg-glass-soft);
+  border-color: var(--m3-border-strong);
 }
 
+/* 选中：灰底抬亮 + 右上角一个荧光点，不描边 */
 .superres-option.is-active {
-  color: var(--on-accent);
-  background: var(--accent);
+  position: relative;
+  isolation: isolate;
+  color: var(--tile-on-fg);
+  background: var(--tile-on-bg);
   border-color: transparent;
+  box-shadow: var(--m3-shadow-pill);
+}
+
+.superres-option.is-active::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--select-fg);
+}
+
+/* 深色主题：选中项是一块磨砂玻璃，荧光点压在玻璃下面透出来（design.md §10.5）。
+   ::after 是点，在最下；::before 是玻璃，盖住它；文字在最上 */
+[data-theme="dark"] .superres-option.is-active {
+  background: none;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .superres-option.is-active::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--tile-on-bg);
+  box-shadow: var(--tile-edge);
+  -webkit-backdrop-filter: var(--tile-blur);
+  backdrop-filter: var(--tile-blur);
+  animation: superres-tile-in var(--motion-base);
+}
+
+/* 点比浅色主题大：模糊之后才看得见 */
+[data-theme="dark"] .superres-option.is-active::after {
+  top: 9px;
+  z-index: -2;
+  width: 13px;
+  height: 13px;
+  background: linear-gradient(200deg, var(--tab-mark-hi), var(--tab-mark-mid) 42%, var(--tab-mark-lo));
+  animation: superres-tile-in var(--motion-base);
+}
+
+@keyframes superres-tile-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="dark"] .superres-option.is-active::before,
+  [data-theme="dark"] .superres-option.is-active::after {
+    animation: none;
+  }
 }
 
 .superres-option__name {
   font-size: var(--text-md);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .superres-option__desc {
@@ -241,8 +257,9 @@
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--m3-border);
   border-radius: var(--radius-md);
+  background: var(--m3-surface);
   cursor: pointer;
   transition:
     background-color var(--motion-fast),
@@ -250,12 +267,12 @@
 }
 
 .superres-option-toggle:hover {
-  background: var(--bg-glass-soft);
+  border-color: var(--m3-border-strong);
 }
 
 .superres-option-toggle input {
   margin-top: 2px;
-  accent-color: var(--accent);
+  accent-color: var(--check);
 }
 
 .superres-option-toggle:has(input:disabled) {
@@ -271,6 +288,7 @@
 
 .superres-option-toggle__name {
   font-size: var(--text-sm);
+  font-weight: 600;
   color: var(--text-1);
 }
 
@@ -281,7 +299,7 @@
 
 .superres-card__hint {
   font-size: var(--text-xs);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* 推理设备行（PR-008 防崩）：标签 + 两段按钮 + 说明，内部间距比卡片行距紧一档 */
@@ -294,31 +312,6 @@
 .superres-device__label {
   font-size: var(--text-sm);
   color: var(--text-2);
-}
-
-.superres-run {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: 10px var(--space-5);
-  border-radius: var(--radius-md);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: var(--text-md);
-  font-weight: 600;
-  transition:
-    opacity var(--motion-fast),
-    transform var(--motion-fast);
-}
-
-.superres-run:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.superres-run:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .superres-card__status {
@@ -338,11 +331,10 @@
 }
 
 .superres-progress__bar {
-  height: 6px;
+  height: 8px;
   overflow: hidden;
-  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--bg-glass-soft);
+  background: var(--m3-surface-sunken);
 }
 
 .superres-progress__bar span {
@@ -388,6 +380,6 @@
 
 @media (max-width: 820px) {
   .superres-page__layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

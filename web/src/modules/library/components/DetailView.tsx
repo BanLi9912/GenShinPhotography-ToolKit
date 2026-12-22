@@ -1,7 +1,7 @@
 /**
  * M3.3.2/M3.3.3 详情页覆盖层：portal 到 body 的全屏虚化覆盖层 + 左视觉右信息大卡。
  * 进入三段并行（遮罩 blur 渐变 + 详情卡入场 + FLIP transform 版，源为缩略图、
- * 原图就绪直换）、每卡 CardSlot 加载接口、遮罩点击/Esc 退出（无返回按钮）；
+ * 原图就绪直换）、右栏分组信息卡（DetailCard / CardSlot）、遮罩点击/Esc 退出（无返回按钮）；
  * 进出不刷新、网格保持挂载由 LibraryPage 承接。
  * ←/→ 按当前排序顺序导航；相似图跳转不重播 FLIP。
  */
@@ -34,14 +34,9 @@ import {
   type SendOutRef,
 } from "../sendOut";
 import { revealInFolder } from "./revealInFolder";
+import { PaletteSection, ToneSection } from "./DetailAnalysis";
 import { attachSmoothWheelScroll, normalizeWheelDelta } from "./smoothWheel";
 import { Thumb } from "./OverviewGrid";
-
-const TONE_LABEL: Record<string, string> = {
-  low: "低调",
-  mid: "中调",
-  high: "高调",
-};
 
 /** 内置语义字段中文名（基本信息卡；表序对齐 §7.1） */
 const FIELD_LABELS: Record<string, string> = {
@@ -196,90 +191,43 @@ function RotateIcon() {
   );
 }
 
-/** 饱和度-像素数曲线：与直方图柱状区分，Catmull-Rom 平滑为三次贝塞尔 path */
-function SatCurve({ counts }: { counts: number[] }) {
-  const { lineD, areaD } = useMemo(() => {
-    const max = Math.max(...counts, 1);
-    const pts = counts.map((count, i) => ({
-      x: i * 10 + 5,
-      y: 76 - (count / max) * 72,
-    }));
-    const line = pts
-      .map((p, i) => {
-        if (i === 0) return `M ${p.x} ${p.y}`;
-        const p0 = pts[Math.max(0, i - 2)];
-        const p1 = pts[i - 1];
-        const p2 = p;
-        const p3 = pts[Math.min(pts.length - 1, i + 1)];
-        const c1x = p1.x + (p2.x - p0.x) / 6;
-        const c1y = p1.y + (p2.y - p0.y) / 6;
-        const c2x = p2.x - (p3.x - p1.x) / 6;
-        const c2y = p2.y - (p3.y - p1.y) / 6;
-        return `C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
-      })
-      .join(" ");
-    return {
-      lineD: line,
-      areaD: `M ${pts[0].x} 80 L ${pts[0].x} ${pts[0].y} ${line.slice(1)} L ${pts[pts.length - 1].x} 80 Z`,
-    };
-  }, [counts]);
+/** 一组信息：相关的几项放在一起，没有外框（design.md §10.7），逐张 stagger 入场 */
+function DetailCard({
+  delay,
+  children,
+}: {
+  delay: number;
+  children: React.ReactNode;
+}) {
   return (
-    <>
-      <path className="lib-detail__hist-area" d={areaD} />
-      <path className="lib-detail__hist-curve" d={lineD} />
-    </>
+    <div className="lib-detail__card" style={{ animationDelay: `${delay}ms` }}>
+      {children}
+    </div>
   );
 }
 
-/**
- * 信息卡统一加载接口（M3.3.3）：卡壳始终渲染并 stagger 入场，
- * 内容未就绪时播卡内骨架（通用 shimmer 或同构骨架节点），
- * 就绪后内容以 150ms 淡入替换。
- */
+/** 卡内的一项：标题行（右侧放操作）+ 内容 */
 function CardSlot({
   label,
-  delay,
-  ready,
-  skeleton,
-  skeletonHeight,
   editing = false,
   headerAction,
   children,
 }: {
   label: string;
-  delay: number;
-  ready: boolean;
-  skeleton?: React.ReactNode;
-  skeletonHeight?: number;
   editing?: boolean;
   headerAction?: React.ReactNode;
   children: React.ReactNode;
 }): JSX.Element {
   return (
-    <div
-      className={"lib-detail__card" + (editing ? " is-editing" : "")}
-      style={{ animationDelay: `${delay}ms` }}
-    >
+    <section className={"lib-detail__section" + (editing ? " is-editing" : "")}>
       <div className="lib-detail__card-head">
         <span className="lib-detail__label">{label}</span>
         {headerAction && (
           <div className="lib-detail__card-actions">{headerAction}</div>
         )}
       </div>
-      {ready ? (
-        <div className="lib-detail__card-body">{children}</div>
-      ) : skeleton !== undefined ? (
-        /* 同构骨架：包在 card-body 内，与内容同 gap/图例/高度，替换时零抽动 */
-        <div className="lib-detail__card-body">{skeleton}</div>
-      ) : (
-        <div
-          className="lib-detail-skeleton"
-          style={{ height: skeletonHeight }}
-          role="status"
-          aria-label={`正在加载${label}`}
-        />
-      )}
-    </div>
+      <div className="lib-detail__card-body">{children}</div>
+    </section>
   );
 }
 
@@ -297,7 +245,11 @@ function CardEditControls({
 }) {
   if (!editing) {
     return (
-      <button type="button" className="lib-detail__card-btn" onClick={onEdit}>
+      <button
+        type="button"
+        className="lib-detail__card-btn is-quiet"
+        onClick={onEdit}
+      >
         编辑
       </button>
     );
@@ -314,56 +266,6 @@ function CardEditControls({
       >
         保存
       </button>
-    </>
-  );
-}
-
-/** 直方图卡图例：骨架与最终内容共用同一 markup，保证占位与内容逐像素等高 */
-function HistogramLegend({ item }: { item: LibraryIndexItem }) {
-  return (
-    <div className="lib-detail__legend">
-      <span className="lib-detail__legend-item">
-        <span className="lib-detail__legend-bar" aria-hidden="true" />
-        明度直方图 · 平均明度{" "}
-        <span className="lib-detail__legend-value">
-          {item.meanLuma} · {TONE_LABEL[item.tone ?? "mid"] ?? "中调"}
-        </span>
-      </span>
-      <span className="lib-detail__legend-item">
-        <span className="lib-detail__legend-line" aria-hidden="true" />
-        饱和度曲线 · 平均饱和度{" "}
-        <span className="lib-detail__legend-value">{item.meanSat}</span>
-      </span>
-    </div>
-  );
-}
-
-/**
- * 直方图卡同构骨架（M3.3.3 打回修复）：真实图例行 + 96px 动态柱区，
- * 与最终内容总高逐像素一致；32 根柱波浪脉动为加载反馈（详情动画不随
- * reduced-motion 禁用，见 LibraryPage.css reduce 块注释）。
- */
-function HistogramSkeleton({ item }: { item: LibraryIndexItem }) {
-  return (
-    <>
-      <HistogramLegend item={item} />
-      <div
-        className="lib-detail__hist-skeleton"
-        role="status"
-        aria-label="正在加载明度直方图"
-      >
-        {Array.from({ length: 32 }, (_, i) => (
-          <span
-            key={i}
-            className="lib-detail__hist-skeleton-bar"
-            style={{
-              left: `${(i * 10 + 1.5) / 3.2}%`,
-              width: `${7 / 3.2}%`,
-              animationDelay: `${i * 40}ms`,
-            }}
-          />
-        ))}
-      </div>
     </>
   );
 }
@@ -411,7 +313,6 @@ function readEnumTopK(raw: unknown): Array<{ term: string; conf: number }> {
 function BasicInfoCard({
   item,
   ro,
-  delay,
   editing,
   basicRows,
   onStartEdit,
@@ -420,7 +321,6 @@ function BasicInfoCard({
 }: {
   item: LibraryIndexItem;
   ro: boolean;
-  delay: number;
   editing: boolean;
   basicRows: Array<{ label: string; value: string; url?: string }>;
   onStartEdit: () => void;
@@ -593,9 +493,6 @@ function BasicInfoCard({
   return (
     <CardSlot
       label="基本信息"
-      delay={delay}
-      ready
-      skeletonHeight={140}
       editing={editing}
       headerAction={
         !ro ? (
@@ -822,7 +719,6 @@ function BasicInfoCard({
 function TagsCard({
   item,
   ro,
-  delay,
   editing,
   characterFilter,
   onSelectCharacter,
@@ -832,7 +728,6 @@ function TagsCard({
 }: {
   item: LibraryIndexItem;
   ro: boolean;
-  delay: number;
   editing: boolean;
   characterFilter: string[];
   onSelectCharacter: (name: string) => void;
@@ -1078,9 +973,6 @@ function TagsCard({
   return (
     <CardSlot
       label="标签"
-      delay={delay}
-      ready
-      skeletonHeight={48}
       editing={editing}
       headerAction={
         !ro ? (
@@ -2681,7 +2573,6 @@ export function DetailView({
   }
 
   const fileName = item.relPath.split("/").pop() ?? item.relPath;
-  const analyzed = item.meanLuma != null && item.meanSat != null;
   /** 当前展示源（thumb 或原图；换图时保留旧图直到新缩略图交叉淡出） */
   const imageSrc = displaySrc;
   /**
@@ -3099,299 +2990,230 @@ export function DetailView({
             )}
           </div>
 
-          {/* 每卡统一加载接口（M3.3.3）：卡壳常驻 stagger 入场，未就绪卡内播加载骨架（shimmer / 柱波浪） */}
-          <CardSlot
-            label="明度直方图"
-            delay={0}
-            ready={hist !== null || histFailed || !analyzed}
-            skeleton={<HistogramSkeleton item={item} />}
-          >
-            {hist && analyzed ? (
-              <>
-                <HistogramLegend item={item} />
-                <svg
-                  className="lib-detail__hist"
-                  viewBox="0 0 320 80"
-                  preserveAspectRatio="none"
-                  role="img"
-                  aria-label="明度直方图与饱和度曲线"
-                >
-                  {(() => {
-                    const max = Math.max(...hist.luma, 1);
-                    return hist.luma.map((count, i) => {
-                      const h = count > 0 ? Math.max(1.5, (count / max) * 72) : 0.5;
-                      return (
-                        <rect
-                          key={i}
-                          x={i * 10 + 1.5}
-                          y={80 - h}
-                          width={7}
-                          height={h}
-                          rx={1}
-                        />
-                      );
-                    });
-                  })()}
-                  <SatCurve counts={hist.sat} />
-                </svg>
-              </>
-            ) : (
-              <p className="lib-detail__muted">尚未分析</p>
-            )}
-          </CardSlot>
+          <DetailCard delay={0}>
+            <ToneSection item={item} hist={hist} failed={histFailed} />
+            <PaletteSection key={item.id} item={item} />
+          </DetailCard>
 
-          <CardSlot label="色板" delay={50} ready skeletonHeight={72}>
-            {item.colors.length > 0 ? (
-              <div className="lib-detail__swatches">
-                {item.colors.map((c) => (
-                  <span
-                    key={c.hex}
-                    className="lib-detail__swatch"
-                    style={{
-                      flexGrow: Math.max(0.01, c.ratio * 100),
-                      background: c.hex,
-                    }}
-                    title={`${c.hex} · ${(c.ratio * 100).toFixed(1)}%${c.name ? ` · ${c.name}` : ""}`}
-                  />
-                ))}
-              </div>
-            ) : (
-              <p className="lib-detail__muted">尚未分析</p>
-            )}
-            {(item.hiColor || item.loColor) && (
-              <div className="lib-detail__hilo">
-                {item.hiColor && (
-                  <span
-                    className="lib-detail__hilo-block"
-                    style={{ background: item.hiColor.hex }}
-                    title={`高光 ${item.hiColor.hex}`}
-                  >
-                    高光
-                  </span>
-                )}
-                {item.loColor && (
-                  <span
-                    className="lib-detail__hilo-block"
-                    style={{ background: item.loColor.hex }}
-                    title={`暗部 ${item.loColor.hex}`}
-                  >
-                    暗部
-                  </span>
-                )}
-              </div>
-            )}
-          </CardSlot>
+          <DetailCard delay={50}>
+            <BasicInfoCard
+              item={item}
+              ro={ro}
+              editing={editSection === "basic"}
+              basicRows={basicRows}
+              onStartEdit={() => {
+                closeTagify();
+                setEditSection("basic");
+              }}
+              onCancel={() => setEditSection(null)}
+              onSave={(fieldsPatch, extraPatch) => {
+                updateItemBasicFields(item.id, fieldsPatch, extraPatch);
+                setEditSection(null);
+                toast("基本信息已保存");
+              }}
+            />
 
-          <BasicInfoCard
-            item={item}
-            ro={ro}
-            delay={75}
-            editing={editSection === "basic"}
-            basicRows={basicRows}
-            onStartEdit={() => {
-              closeTagify();
-              setEditSection("basic");
-            }}
-            onCancel={() => setEditSection(null)}
-            onSave={(fieldsPatch, extraPatch) => {
-              updateItemBasicFields(item.id, fieldsPatch, extraPatch);
-              setEditSection(null);
-              toast("基本信息已保存");
-            }}
-          />
+            <TagsCard
+              item={item}
+              ro={ro}
+              editing={editSection === "tags"}
+              characterFilter={characterFilter}
+              onSelectCharacter={(name) => {
+                setCharacterFilter(name);
+                onClose();
+              }}
+              onStartEdit={() => {
+                closeTagify();
+                setEditSection("tags");
+              }}
+              onCancel={() => setEditSection(null)}
+              onSave={(payload) => {
+                updateItemTagsAndChars(item.id, payload);
+                setEditSection(null);
+                toast("标签已保存");
+              }}
+            />
 
-          <TagsCard
-            item={item}
-            ro={ro}
-            delay={100}
-            editing={editSection === "tags"}
-            characterFilter={characterFilter}
-            onSelectCharacter={(name) => {
-              setCharacterFilter(name);
-              onClose();
-            }}
-            onStartEdit={() => {
-              closeTagify();
-              setEditSection("tags");
-            }}
-            onCancel={() => setEditSection(null)}
-            onSave={(payload) => {
-              updateItemTagsAndChars(item.id, payload);
-              setEditSection(null);
-              toast("标签已保存");
-            }}
-          />
+          </DetailCard>
 
-          <CardSlot
-            label="描述"
-            delay={125}
-            ready
-            skeletonHeight={88}
-            editing={editSection === "desc"}
-            headerAction={
-              !ro ? (
-                <CardEditControls
-                  editing={editSection === "desc"}
-                  onEdit={() => {
-                    closeTagify();
-                    setDraftDesc(item.description);
-                    setEditSection("desc");
-                  }}
-                  onCancel={() => setEditSection(null)}
-                  onSave={() => {
-                    if (draftDesc !== item.description) {
-                      setDescription([item.id], draftDesc);
-                    }
-                    setEditSection(null);
-                    toast("描述已保存");
-                  }}
-                />
-              ) : undefined
-            }
-          >
-            {editSection === "desc" ? (
-              <textarea
-                className="lib-detail__inline-textarea"
-                rows={4}
-                autoFocus
-                placeholder="输入图片描述…"
-                value={draftDesc}
-                onChange={(e) => setDraftDesc(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    if (draftDesc !== item.description) {
-                      setDescription([item.id], draftDesc);
-                    }
-                    setEditSection(null);
-                    toast("描述已保存");
-                  }
-                }}
-              />
-            ) : (
-              <>
-                {/* 划词可转标签（M3.5.3）：容器 mousedown/click stopPropagation 防误关详情 */}
-                <p
-                  ref={descRef}
-                  className="lib-detail__note-preview"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => e.stopPropagation()}
-                  onMouseUp={handleDescMouseUp}
-                >
-                  {item.description || "无描述"}
-                </p>
-                {/* PR-007：「+ 转为标签」写当前库索引，跨库只读查看下不渲染 */}
-                {tagify && !ro && (
-                  <button
-                    ref={tagifyBtnRef}
-                    type="button"
-                    className={
-                      "lib-detail__tagify" +
-                      (tagifyLeaving ? " is-leaving" : "") +
-                      (tagifyDisabled ? " is-disabled" : "")
-                    }
-                    style={{ top: tagify.y, left: tagify.x }}
-                    title={tagifyDisabled ?? undefined}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (tagifyDisabled) return;
-                      addTag([item.id], tagify.text);
-                      window.getSelection()?.removeAllRanges();
+          <DetailCard delay={100}>
+            <CardSlot
+              label="描述"
+              editing={editSection === "desc"}
+              headerAction={
+                !ro ? (
+                  <CardEditControls
+                    editing={editSection === "desc"}
+                    onEdit={() => {
                       closeTagify();
+                      setDraftDesc(item.description);
+                      setEditSection("desc");
                     }}
-                  >
-                    + 转为标签
-                  </button>
-                )}
-              </>
-            )}
-          </CardSlot>
-
-          <CardSlot
-            label="备注"
-            delay={175}
-            ready
-            skeletonHeight={48}
-            editing={editSection === "note"}
-            headerAction={
-              !ro ? (
-                <CardEditControls
-                  editing={editSection === "note"}
-                  onEdit={() => {
-                    closeTagify();
-                    setDraftNote(item.note);
-                    setEditSection("note");
-                  }}
-                  onCancel={() => setEditSection(null)}
-                  onSave={() => {
-                    if (draftNote !== item.note) {
-                      setNote([item.id], draftNote);
+                    onCancel={() => setEditSection(null)}
+                    onSave={() => {
+                      if (draftDesc !== item.description) {
+                        setDescription([item.id], draftDesc);
+                      }
+                      setEditSection(null);
+                      toast("描述已保存");
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              {editSection === "desc" ? (
+                <textarea
+                  className="lib-detail__inline-textarea"
+                  rows={4}
+                  autoFocus
+                  placeholder="输入图片描述…"
+                  value={draftDesc}
+                  onChange={(e) => setDraftDesc(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      if (draftDesc !== item.description) {
+                        setDescription([item.id], draftDesc);
+                      }
+                      setEditSection(null);
+                      toast("描述已保存");
                     }
-                    setEditSection(null);
-                    toast("备注已保存");
                   }}
                 />
-              ) : undefined
-            }
-          >
-            {editSection === "note" ? (
-              <textarea
-                className="lib-detail__inline-textarea"
-                rows={3}
-                autoFocus
-                placeholder="输入备注…"
-                value={draftNote}
-                onChange={(e) => setDraftNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    if (draftNote !== item.note) {
-                      setNote([item.id], draftNote);
+              ) : (
+                <>
+                  {/* 划词可转标签（M3.5.3）：容器 mousedown/click stopPropagation 防误关详情 */}
+                  <p
+                    ref={descRef}
+                    className={
+                      "lib-detail__note-preview" +
+                      (item.description ? "" : " is-empty")
                     }
-                    setEditSection(null);
-                    toast("备注已保存");
-                  }
-                }}
-              />
-            ) : (
-              <p className="lib-detail__note-preview">{item.note || "无备注"}</p>
-            )}
-          </CardSlot>
-
-          <CardSlot label="相似图" delay={225} ready skeletonHeight={128}>
-            {similar.length > 0 ? (
-              <div className="lib-detail__similar" ref={similarRef}>
-                {similar.map((s) => (
-                  <button
-                    key={s.item.id}
-                    type="button"
-                    className="lib-detail__similar-cell"
-                    aria-label={`相似：${s.reasons.join(" · ")}`}
-                    onClick={() => goToItem(s.item.id)}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseUp={handleDescMouseUp}
                   >
-                    <Thumb
-                      handle={handle}
-                      relPath={s.item.relPath}
-                      alt={s.item.relPath}
-                      thumbRelPath={s.item.thumb}
-                      mtime={s.item.mtime}
-                    />
-                    {/* 悬停浮层：直接显示相似命中原因（2026-08-23 用户口径，
-                        样式对齐主界面格子底栏浮层） */}
-                    <span
-                      className="lib-detail__similar-reasons"
-                      aria-hidden="true"
+                    {item.description || "无描述"}
+                  </p>
+                  {/* PR-007：「+ 转为标签」写当前库索引，跨库只读查看下不渲染 */}
+                  {tagify && !ro && (
+                    <button
+                      ref={tagifyBtnRef}
+                      type="button"
+                      className={
+                        "lib-detail__tagify" +
+                        (tagifyLeaving ? " is-leaving" : "") +
+                        (tagifyDisabled ? " is-disabled" : "")
+                      }
+                      style={{ top: tagify.y, left: tagify.x }}
+                      title={tagifyDisabled ?? undefined}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (tagifyDisabled) return;
+                        addTag([item.id], tagify.text);
+                        window.getSelection()?.removeAllRanges();
+                        closeTagify();
+                      }}
                     >
-                      {s.reasons.join(" · ")}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="lib-detail__muted">暂无相似图</p>
-            )}
-          </CardSlot>
+                      + 转为标签
+                    </button>
+                  )}
+                </>
+              )}
+            </CardSlot>
+
+            <CardSlot
+              label="备注"
+              editing={editSection === "note"}
+              headerAction={
+                !ro ? (
+                  <CardEditControls
+                    editing={editSection === "note"}
+                    onEdit={() => {
+                      closeTagify();
+                      setDraftNote(item.note);
+                      setEditSection("note");
+                    }}
+                    onCancel={() => setEditSection(null)}
+                    onSave={() => {
+                      if (draftNote !== item.note) {
+                        setNote([item.id], draftNote);
+                      }
+                      setEditSection(null);
+                      toast("备注已保存");
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              {editSection === "note" ? (
+                <textarea
+                  className="lib-detail__inline-textarea"
+                  rows={3}
+                  autoFocus
+                  placeholder="输入备注…"
+                  value={draftNote}
+                  onChange={(e) => setDraftNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      if (draftNote !== item.note) {
+                        setNote([item.id], draftNote);
+                      }
+                      setEditSection(null);
+                      toast("备注已保存");
+                    }
+                  }}
+                />
+              ) : (
+                <p
+                  className={
+                    "lib-detail__note-preview" + (item.note ? "" : " is-empty")
+                  }
+                >
+                  {item.note || "无备注"}
+                </p>
+              )}
+            </CardSlot>
+
+          </DetailCard>
+
+          <DetailCard delay={150}>
+            <CardSlot label="相似图">
+              {similar.length > 0 ? (
+                <div className="lib-detail__similar" ref={similarRef}>
+                  {similar.map((s) => (
+                    <button
+                      key={s.item.id}
+                      type="button"
+                      className="lib-detail__similar-cell"
+                      aria-label={`相似：${s.reasons.join(" · ")}`}
+                      onClick={() => goToItem(s.item.id)}
+                    >
+                      <Thumb
+                        handle={handle}
+                        relPath={s.item.relPath}
+                        alt={s.item.relPath}
+                        thumbRelPath={s.item.thumb}
+                        mtime={s.item.mtime}
+                      />
+                      {/* 悬停浮层：直接显示相似命中原因（2026-08-23 用户口径，
+                          样式对齐主界面格子底栏浮层） */}
+                      <span
+                        className="lib-detail__similar-reasons"
+                        aria-hidden="true"
+                      >
+                        {s.reasons.join(" · ")}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="lib-detail__muted">暂无相似图</p>
+              )}
+            </CardSlot>
+          </DetailCard>
 
         </div>
       </div>

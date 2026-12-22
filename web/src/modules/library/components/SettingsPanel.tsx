@@ -4,7 +4,7 @@
  * 图库区（meta.json settings）：配置变更全库重跑 / 压缩档位 / 分析预设 / 字段配置 /
  * 词表编辑 / 自定义字段。
  * 浮层外点击/Esc 关闭（Esc stopPropagation，与 FilterBar 同款）；
- * 锚工具栏岛下方右侧：以工具栏岛 rect 定位（面板不从属工具栏 DOM 子树，
+ * 锚工具栏岛下方左侧：以工具栏岛 rect 定位（面板不从属工具栏 DOM 子树，
  * design.md §7.11 规避 Backdrop Root），最大高度按视口动态收缩（不伸到界面外）。
  */
 
@@ -21,6 +21,9 @@ import {
 } from "../vision/fieldSchema";
 import { getPreset, VISION_PRESETS } from "../vision/presets";
 import { PromptPanel } from "./PromptPanel";
+
+/** 面板宽度上限，与 .lib-settings 的 width 一致（用来把左缘换算成 right） */
+const PANEL_WIDTH = 540;
 
 /** 内置字段中文名（任务卡 4.9 逐字钉死） */
 const FIELD_LABELS: Record<string, string> = {
@@ -228,7 +231,7 @@ export function SettingsPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, promptOpen, setSettingsOpen]);
 
-  // 锚点测量：面板定位在工具栏岛下方右侧（右缘对齐岛右缘、顶部在岛下沿 +8px）；
+  // 锚点测量：面板定位在工具栏岛下方左侧（入口在岛最左的图库菜单里，左缘对齐岛左缘、顶部在岛下沿 +8px）；
   // 最大高度 = 视口高 − 面板顶 − 底边距，避免伸到界面外；窗口 resize 与岛尺寸变化重测
   useLayoutEffect(() => {
     if (!open || !mounted) return;
@@ -239,7 +242,7 @@ export function SettingsPanel({
       const top = r.bottom + 8;
       setRect({
         top,
-        right: Math.max(8, window.innerWidth - r.right),
+        right: Math.max(8, window.innerWidth - r.left - PANEL_WIDTH),
         maxHeight: Math.max(120, window.innerHeight - top - 16),
       });
     };

@@ -36,8 +36,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   color: var(--text-2);
   transition:
@@ -48,16 +48,16 @@
 
 .lab-toolbar__btn:hover:not(:disabled) {
   color: var(--text-1);
-  background: var(--accent-weak);
+  background: var(--btn-subtle-hover);
 }
 
 .lab-toolbar__btn.is-active {
-  color: var(--accent);
-  background: var(--accent-weak);
+  color: var(--select-fg);
+  background: var(--select-bg);
 }
 
 .lab-toolbar__btn.is-star {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .lab-toolbar__btn:disabled {
@@ -109,4 +109,10 @@
 @keyframes lab-flyout-in {
   from { opacity: 0; transform: translate(-4px, -50%); }
   to { opacity: 1; transform: translate(0, -50%); }
+}
+
+/* 选中盖过 hover，图标不丢 */
+.lab-toolbar__btn.is-active:hover:not(:disabled) {
+  color: var(--select-fg);
+  background: var(--select-hover);
 }

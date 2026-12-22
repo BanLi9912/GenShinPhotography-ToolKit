@@ -43,11 +43,11 @@
 .sc-shell {
   display: flex;
   align-items: stretch;
-  gap: var(--space-8);
+  gap: var(--space-5);
   overflow: hidden;
   width: min(1180px, calc(100vw - 96px));
   height: min(820px, calc(100vh - 80px));
-  padding: var(--space-8);
+  padding: var(--space-5);
   background: var(--bg-elevated);
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
@@ -64,18 +64,16 @@
   flex-direction: column;
   gap: 2px;
   min-height: 0;
-  border-right: 1px solid var(--line);
-  padding-right: var(--space-4);
 }
 
 .sc-nav__item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 34px;
-  padding: 0 var(--space-3);
+  min-height: 38px;
+  padding: 0 var(--space-4);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-sm);
@@ -89,12 +87,13 @@
 
 .sc-nav__item:hover {
   color: var(--text-1);
-  background: var(--bg-glass-soft);
+  background: var(--btn-subtle-bg);
 }
 
 .sc-nav__item.is-active {
-  color: var(--accent);
-  background: var(--accent-weak);
+  color: var(--select-fg);
+  background: var(--select-bg);
+  font-weight: 600;
 }
 
 /* 窄屏缩列时隐藏全名、显示 module code */
@@ -119,7 +118,10 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--m3-border);
+  border-radius: var(--radius-lg);
+  background: var(--m3-surface);
 }
 
 .sc-content__title {
@@ -164,16 +166,19 @@
 /* 分段控件（浅色/深色外观、复用感与库内 seg 一致） */
 .sc-seg {
   display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--bg-glass-soft);
+  gap: 3px;
+  width: max-content;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--m3-surface-sunken);
 }
 
 .sc-seg button {
   min-height: 28px;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
   border: none;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-xs);
@@ -189,8 +194,9 @@
 }
 
 .sc-seg button.is-active {
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--text-1);
+  background: var(--m3-surface-raised);
+  box-shadow: var(--m3-shadow-pill);
 }
 
 /* 开关（吸附）：结构同库内 lib-filter__switch */
@@ -204,9 +210,9 @@
   width: 34px;
   height: 20px;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--bg-glass-soft);
+  background: var(--btn-subtle-pressed);
   position: relative;
   cursor: pointer;
   transition:
@@ -226,7 +232,8 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--text-1);
+  background: var(--knob);
+  box-shadow: var(--m3-shadow-pill);
   transition: transform var(--motion-fast);
 }
 
@@ -320,18 +327,21 @@
 .sc-cmp__badge {
   flex-shrink: 0;
   padding: 0 var(--space-2);
-  border: 1px solid currentColor;
   border-radius: 999px;
+  background: var(--badge-neutral-bg);
   font-size: var(--text-xs);
-  line-height: 18px;
+  font-weight: 600;
+  line-height: 20px;
 }
 
 .sc-cmp__badge.is-ok {
-  color: var(--success);
+  color: var(--on-success-soft);
+  background: var(--success-soft);
 }
 
 .sc-cmp__badge.is-bad {
-  color: var(--danger);
+  color: var(--on-danger-soft);
+  background: var(--danger-soft);
 }
 
 .sc-cmp__badge.is-unknown {
@@ -343,12 +353,13 @@
 }
 
 .sc-cmp__btn {
-  min-height: 28px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg-glass-soft);
-  color: var(--text-1);
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--btn-subtle-bg);
+  color: var(--btn-subtle-fg);
+  font-weight: 600;
   font-size: var(--text-xs);
   font-family: inherit;
   cursor: pointer;
@@ -359,14 +370,13 @@
 }
 
 .sc-cmp__btn:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
+  background: var(--btn-subtle-hover);
 }
 
 .sc-cmp__btn:disabled {
-  color: var(--text-3);
+  background: var(--btn-disabled-bg);
+  color: var(--btn-disabled-fg);
   cursor: default;
-  opacity: 0.7;
 }
 
 .sc-cmp__btn--ghost {
@@ -386,6 +396,7 @@
   margin: 0 0 var(--space-1);
   font-family: var(--font-display);
   font-size: var(--text-2xl);
+  font-weight: 600;
   color: var(--text-1);
 }
 

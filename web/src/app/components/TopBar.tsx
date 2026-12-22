@@ -7,6 +7,7 @@ import {
   serviceTitle,
   useServiceHealth,
 } from "../serviceHealth";
+import { TabMark } from "./TabMark";
 import "./TopBar.css";
 
 /** 太阳图标（深色主题下显示，点击切换到浅色） */
@@ -75,6 +76,19 @@ function SettingsIcon() {
   );
 }
 
+/** 产品标记：一台小相机，快门是标志里唯一的荧光色，其余随文字色 */
+function BrandMark() {
+  return (
+    <svg className="topbar__mark" width="28" height="24" viewBox="0 0 28 24" aria-hidden="true">
+      <rect className="topbar__mark-shutter" x="5" y="1" width="7" height="5" rx="2" />
+      <rect x="1" y="4" width="26" height="19" rx="6" fill="currentColor" />
+      <circle className="topbar__mark-ring" cx="14" cy="13.5" r="6" />
+      <circle cx="14" cy="13.5" r="3" fill="currentColor" />
+      <circle className="topbar__mark-ring" cx="22.5" cy="8.5" r="1.4" />
+    </svg>
+  );
+}
+
 /** 顶栏（§6.3）：产品名 · 模块导航 · 服务状态 · 主题切换 · 设置 */
 export function TopBar() {
   const theme = useThemeStore((s) => s.theme);
@@ -87,8 +101,10 @@ export function TopBar() {
   return (
     <header className="topbar">
       <div className="topbar__group">
-        <span className="topbar__brand">YuanShe ToolKit</span>
-        <span className="topbar__divider" aria-hidden="true" />
+        <span className="topbar__brand">
+          <BrandMark />
+          YuanShe ToolKit
+        </span>
         <nav className="topbar__nav" aria-label="模块导航">
           {MODULES.map((m) => (
             <NavLink
@@ -98,7 +114,12 @@ export function TopBar() {
                 `topbar__nav-item${isActive ? " is-active" : ""}`
               }
             >
-              {m.name}
+              {({ isActive }) => (
+                <>
+                  {isActive && <TabMark id={m.id} />}
+                  {m.name}
+                </>
+              )}
             </NavLink>
           ))}
         </nav>
