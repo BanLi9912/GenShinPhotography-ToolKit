@@ -4,7 +4,7 @@
  * 为什么单独一个进程：显卡驱动出错可能直接带崩整个进程，隔离后只损失这一次推理，
  * 本地服务不受影响。用纯 .mjs 是因为要由 Node 直接执行（Node 20 不能直接跑 .ts）。
  *
- * 消息：{ id, ep, gpu, model, file, data: Float32Array, w, h }（gpu = DirectML deviceId）
+ * 消息：{ id, ep, gpu, model, file, data: Float32Array, w, h }（gpu = { index, key }）
  *   → { id, ok: true, data: Uint8Array, outW, outH, ms } | { id, ok: false, error }
  */
 import { createHash } from "node:crypto";
@@ -146,7 +146,8 @@ function replaceNegativePads(model) {
 let loaded = null;
 
 async function ensureSession(ep, gpu, model, file) {
-  const key = `${ep}:${gpu}:${model}`;
+  // 编号和名称都要对上：接线变化后同一编号可能换成另一张卡
+  const key = `${ep}:${gpu.index}:${gpu.key}:${model}`;
   if (loaded?.key === key) return loaded.session;
   await loaded?.session.release().catch(() => {});
   loaded = null;
@@ -157,7 +158,7 @@ async function ensureSession(ep, gpu, model, file) {
     bytes = replaceNegativePads(bytes);
   }
   const session = await ort.InferenceSession.create(bytes, {
-    executionProviders: [ep === "dml" ? { name: "dml", deviceId: gpu } : ep],
+    executionProviders: [ep === "dml" ? { name: "dml", deviceId: gpu.index } : ep],
     graphOptimizationLevel: "all",
     logSeverityLevel: 3,
   });

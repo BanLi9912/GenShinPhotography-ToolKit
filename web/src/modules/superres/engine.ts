@@ -184,13 +184,13 @@ async function postNative(
   action: "check" | "tile",
   model: string,
   ep: "dml" | "cpu",
-  gpu: string,
+  gpuKey: string,
   body: ArrayBuffer,
   signal: AbortSignal | undefined,
 ): Promise<Response> {
   const res = await fetch(`/api/superres/${action}`, {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream", "x-model": model, "x-ep": ep, "x-gpu": gpu },
+    headers: { "Content-Type": "application/octet-stream", "x-model": model, "x-ep": ep, "x-gpu": encodeURIComponent(gpuKey) }, // 请求头只能放 ASCII
     body,
     signal,
   });
@@ -203,10 +203,10 @@ async function postNative(
   throw new Error(message);
 }
 
-/** 本地服务的推理目标；gpu 为抽查时返回的 DirectML 编号 */
+/** 本地服务的推理目标；gpuKey 为抽查时返回的那张显卡 */
 interface NativeTarget {
   ep: "dml" | "cpu";
-  gpu: number;
+  gpuKey: string;
 }
 
 /** 本地服务会话（server/superresNative.ts）：模型加载、超时与崩溃隔离都在服务端 */
@@ -227,7 +227,7 @@ class NativeSession implements TileSession {
       "tile",
       this.def.file,
       this.target.ep,
-      String(this.target.gpu),
+      this.target.gpuKey,
       inputBuffer,
       this.abort.signal,
     );
@@ -624,7 +624,7 @@ async function runNative(
   report: (percent: number, phase: string) => void,
   signal?: AbortSignal,
 ): Promise<HTMLCanvasElement | undefined> {
-  const pass = (ep: "dml" | "cpu", gpu = 0) =>
+  const pass = (ep: "dml" | "cpu", checkedGpu = "") =>
     runModelPass(
       srcCanvas,
       def,
@@ -632,9 +632,10 @@ async function runNative(
       report,
       { start: 4, end: 92, phasePrefix: "分块推理" },
       signal,
-      { ep, gpu },
+      { ep, gpuKey: checkedGpu },
     );
   activeAdapter = "";
+  activeBackend = "cpu"; // 抽查以 CPU 为准；别显示上一次运行的后端
   try {
     if (wantDml) {
       report(2, "抽查 DirectML 结果…");
@@ -642,20 +643,19 @@ async function runNative(
         "check",
         def.file,
         "dml",
-        encodeURIComponent(gpuKey), // 请求头只能放 ASCII
+        gpuKey,
         busiestTile(srcCanvas, def.tile).buffer,
         signal,
       );
       const check = (await res.json()) as {
         useDml: boolean;
         reason: string;
-        gpu: number;
-        gpuName: string;
+        gpuKey: string;
       };
       if (check.useDml) {
-        activeAdapter = check.gpuName;
+        activeAdapter = check.gpuKey;
         try {
-          return await pass("dml", check.gpu);
+          return await pass("dml", check.gpuKey);
         } catch (error) {
           if (signal?.aborted) throw error;
           activeAdapter = "DirectML 中途失败，已整张重算";
