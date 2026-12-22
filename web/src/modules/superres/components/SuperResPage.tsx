@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, KeyboardEvent } from "react";
 import { runSuperRes, runTextureRestore } from "../engine";
+import { HelpTip } from "./HelpTip";
 import { DENOISE_OPTIONS, useSuperResStore } from "../store";
-import type { CuganScale } from "../store";
+import type { CuganScale, SuperResBackend } from "../store";
 import { SuperResViewer } from "./SuperResViewer";
 import "./SuperResPage.css";
 
@@ -155,7 +156,7 @@ export function SuperResPage() {
         onProgress: (p: {
           percent: number;
           phase: string;
-          backend: "webgpu" | "wasm" | null;
+          backend: SuperResBackend | null;
           adapter?: string;
         }) =>
           useSuperResStore
@@ -255,7 +256,11 @@ export function SuperResPage() {
   const backendLabel =
     backend === "webgpu"
       ? `GPU · WebGPU${adapter ? ` · ${adapter}` : ""}`
-      : "CPU · WASM";
+      : backend === "dml"
+        ? "GPU · DirectML（实验）"
+        : backend === "cpu"
+          ? `CPU · 本地服务${adapter ? `（${adapter}）` : ""}`
+          : "CPU · WASM";
 
   return (
     <section className="superres-page">
@@ -434,8 +439,22 @@ export function SuperResPage() {
             </>
           )}
           <div className="superres-device">
-            <span className="superres-device__label">推理设备</span>
-            <div className="superres-options superres-options--mode">
+            <span className="superres-device__label">
+              推理设备
+              <HelpTip label="推理设备说明">
+                <p>
+                  <strong>GPU</strong>：由浏览器选显卡，笔记本通常用核显。
+                </p>
+                <p>
+                  <strong>仅 CPU</strong>：不用显卡，最稳但较慢。
+                </p>
+                <p>
+                  <strong>DirectML</strong>：每张图先与 CPU 比对，结果不符或不更快就改用 CPU。只支持
+                  2x，其他处理仍走 GPU。目前只在 NVIDIA 独显台式机上测过。
+                </p>
+              </HelpTip>
+            </span>
+            <div className="superres-options">
               <button
                 type="button"
                 className={`superres-option${deviceMode === "gpu" ? " is-active" : ""}`}
@@ -454,13 +473,19 @@ export function SuperResPage() {
                 onClick={() => setDeviceMode("cpu")}
               >
                 <span className="superres-option__name">仅 CPU</span>
-                <span className="superres-option__desc">WASM · 最稳但慢数倍</span>
+                <span className="superres-option__desc">最稳 · 不碰显卡</span>
+              </button>
+              <button
+                type="button"
+                className={`superres-option${deviceMode === "dml" ? " is-active" : ""}`}
+                aria-pressed={deviceMode === "dml"}
+                disabled={running}
+                onClick={() => setDeviceMode("dml")}
+              >
+                <span className="superres-option__name">DirectML 加速（实验）</span>
+                <span className="superres-option__desc">Windows · 仅 2x</span>
               </button>
             </div>
-            <p className="superres-card__hint">
-              默认核显优先（WebGPU 按 low-power 请求），避开部分独显驱动打崩 GPU
-              进程的问题；仅 CPU 完全不碰 WebGPU，任何机器都不会崩，代价是慢数倍
-            </p>
           </div>
           <button
             type="button"

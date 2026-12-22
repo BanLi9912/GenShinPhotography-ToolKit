@@ -284,7 +284,7 @@
   color: var(--text-3);
 }
 
-/* 推理设备行（PR-008 防崩）：标签 + 两段按钮 + 说明，内部间距比卡片行距紧一档 */
+/* 推理设备行（PR-008 防崩）：标签（问号悬停看说明）+ 三段按钮，内部间距比卡片行距紧一档 */
 .superres-device {
   display: flex;
   flex-direction: column;
@@ -292,8 +292,73 @@
 }
 
 .superres-device__label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   font-size: var(--text-sm);
   color: var(--text-2);
+}
+
+/* 圆圈问号与说明浮层（HelpTip.tsx；浮层 portal 到 body，top / left 由脚本写入） */
+.superres-help {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--text-2);
+  cursor: help;
+  transition:
+    color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.superres-help:hover {
+  color: var(--text-1);
+  background: var(--accent-weak);
+}
+
+.superres-help__pop {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(320px, calc(100vw - 24px));
+  padding: var(--space-4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--text-2);
+  animation: superres-help-in var(--motion-base);
+}
+
+.superres-help__pop strong {
+  color: var(--text-1);
+}
+
+.superres-help__pop.is-closing {
+  pointer-events: none;
+  animation: superres-help-out var(--motion-base) forwards;
+}
+
+@keyframes superres-help-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes superres-help-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .superres-run {
