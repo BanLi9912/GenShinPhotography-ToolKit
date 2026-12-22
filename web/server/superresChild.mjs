@@ -4,7 +4,7 @@
  * 为什么单独一个进程：显卡驱动出错可能直接带崩整个进程，隔离后只损失这一次推理，
  * 本地服务不受影响。用纯 .mjs 是因为要由 Node 直接执行（Node 20 不能直接跑 .ts）。
  *
- * 消息：{ id, ep, model, file, data: Float32Array, w, h }
+ * 消息：{ id, ep, gpu, model, file, data: Float32Array, w, h }（gpu = DirectML deviceId）
  *   → { id, ok: true, data: Uint8Array, outW, outH, ms } | { id, ok: false, error }
  */
 import { createHash } from "node:crypto";
@@ -145,8 +145,8 @@ function replaceNegativePads(model) {
 
 let loaded = null;
 
-async function ensureSession(ep, model, file) {
-  const key = `${ep}:${model}`;
+async function ensureSession(ep, gpu, model, file) {
+  const key = `${ep}:${gpu}:${model}`;
   if (loaded?.key === key) return loaded.session;
   await loaded?.session.release().catch(() => {});
   loaded = null;
@@ -157,7 +157,7 @@ async function ensureSession(ep, model, file) {
     bytes = replaceNegativePads(bytes);
   }
   const session = await ort.InferenceSession.create(bytes, {
-    executionProviders: [ep],
+    executionProviders: [ep === "dml" ? { name: "dml", deviceId: gpu } : ep],
     graphOptimizationLevel: "all",
     logSeverityLevel: 3,
   });
@@ -166,7 +166,7 @@ async function ensureSession(ep, model, file) {
 }
 
 async function run(msg) {
-  const session = await ensureSession(msg.ep, msg.model, msg.file);
+  const session = await ensureSession(msg.ep, msg.gpu, msg.model, msg.file);
   const input = new ort.Tensor("float32", msg.data, [1, 3, msg.h, msg.w]);
   const started = performance.now();
   const result = await session.run({ [session.inputNames[0]]: input });

@@ -21,6 +21,12 @@ export type SuperResMode = "cugan" | "texture";
  */
 export type SuperResDeviceMode = "gpu" | "cpu" | "dml";
 
+/** 本机显卡（server/dxgiAdapters.ts）；第一张是系统默认 */
+export interface SuperResGpu {
+  key: string;
+  vramMb: number;
+}
+
 export interface DenoiseOption {
   id: DenoiseLevel;
   name: string;
@@ -77,6 +83,8 @@ interface SuperResState {
   antialias: boolean;
   /** 推理设备档（PR-008 防崩）：gpu = WebGPU 核显优先（默认）；cpu = 不碰显卡；dml = 实验。**跨会话持久化** */
   deviceMode: SuperResDeviceMode;
+  /** DirectML 用哪张显卡（SuperResGpu.key）；空 = 跟随系统默认。**跨会话持久化** */
+  gpuKey: string;
   status: SuperResStatus;
   /** 0–100 进度 */
   progress: number;
@@ -84,7 +92,7 @@ interface SuperResState {
   phase: string;
   /** 实际使用的推理后端 */
   backend: SuperResBackend | null;
-  /** 后端补充说明：WebGPU 为实际适配器名称；cpu 为没用上 DirectML 的原因 */
+  /** 后端补充说明：WebGPU / dml 为实际显卡名称；cpu 为没用上 DirectML 的原因 */
   adapter: string;
   result: SuperResImage | null;
   error: string | null;
@@ -95,6 +103,7 @@ interface SuperResState {
   setRestoreOriginalSize: (restore: boolean) => void;
   setAntialias: (antialias: boolean) => void;
   setDeviceMode: (mode: SuperResDeviceMode) => void;
+  setGpuKey: (key: string) => void;
   setRunning: () => void;
   setProgress: (
     progress: number,
@@ -108,7 +117,7 @@ interface SuperResState {
 }
 
 /**
- * 超分 store：**只持久化 deviceMode**（PR-008 防崩口径——防崩设置不能在刷新后丢），
+ * 超分 store：**只持久化 deviceMode 与 gpuKey**（PR-008 防崩口径——防崩设置不能在刷新后丢），
  * 其余状态保持"刷新即重置"的现状口径（persist + partialize 先例：`modules/canvas/store.ts`）。
  */
 export const useSuperResStore = create<SuperResState>()(
@@ -121,6 +130,7 @@ export const useSuperResStore = create<SuperResState>()(
       restoreOriginalSize: false,
       antialias: false,
       deviceMode: "gpu",
+      gpuKey: "",
       status: "idle",
       progress: 0,
       phase: "等待开始",
@@ -214,6 +224,7 @@ export const useSuperResStore = create<SuperResState>()(
         }),
       // 设备档不进结果作废清单：换档只影响下次跑在哪个后端，不改像素口径
       setDeviceMode: (deviceMode) => set({ deviceMode }),
+      setGpuKey: (gpuKey) => set({ gpuKey }),
       setRunning: () =>
         set({ status: "running", progress: 0, phase: "准备中…", backend: null, adapter: "", error: null }),
       setProgress: (progress, phase, backend, adapter) =>
@@ -235,8 +246,8 @@ export const useSuperResStore = create<SuperResState>()(
     }),
     {
       name: "ystk-superres",
-      // 只落盘防崩档位；其余字段保持刷新重置（见上）
-      partialize: (s) => ({ deviceMode: s.deviceMode }),
+      // 只落盘设备选择；其余字段保持刷新重置（见上）
+      partialize: (s) => ({ deviceMode: s.deviceMode, gpuKey: s.gpuKey }),
     },
   ),
 );

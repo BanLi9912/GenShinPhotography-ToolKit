@@ -3,6 +3,7 @@ import type {
   DenoiseLevel,
   SuperResBackend,
   SuperResDeviceMode,
+  SuperResGpu,
 } from "./store";
 import type { SuperResWorkerRequest, SuperResWorkerResponse } from "./workerProtocol";
 
@@ -87,7 +88,7 @@ export interface SuperResProgress {
   percent: number;
   phase: string;
   backend: SuperResBackend | null;
-  /** WebGPU 实际使用的适配器名称（如 NVIDIA GeForce RTX 3070 / SwiftShader；无则空）；Node CPU 时为没用上 DirectML 的原因 */
+  /** WebGPU 实际使用的适配器名称（如 NVIDIA GeForce RTX 3070 / SwiftShader；无则空）；DirectML 时同为显卡名，Node CPU 时为没用上 DirectML 的原因 */
   adapter?: string;
 }
 
@@ -100,6 +101,8 @@ export interface SuperResRunOptions {
   antialias?: boolean;
   /** 推理设备档：gpu = WebGPU 核显优先；cpu = 不碰显卡；dml = DirectML 实验（仅 2x）。缺省 "gpu" */
   deviceMode?: SuperResDeviceMode;
+  /** dml 档用哪张显卡（SuperResGpu.key）；空 = 系统默认 */
+  gpuKey?: string;
 }
 
 export interface SuperResOutcome {
@@ -165,17 +168,29 @@ interface TileSession {
   terminate(): void;
 }
 
+/** 本机显卡列表；本地服务不可用或列举失败时为空 */
+export async function listGpus(): Promise<SuperResGpu[]> {
+  try {
+    const res = await fetch("/api/superres/gpus");
+    const body = (await res.json()) as { gpus?: SuperResGpu[] };
+    return body.gpus ?? [];
+  } catch {
+    return [];
+  }
+}
+
 /** 本地服务请求；非 2xx 或不是本服务的响应（静态部署会返回页面）都抛错 */
 async function postNative(
   action: "check" | "tile",
   model: string,
   ep: "dml" | "cpu",
+  gpu: string,
   body: ArrayBuffer,
   signal: AbortSignal | undefined,
 ): Promise<Response> {
   const res = await fetch(`/api/superres/${action}`, {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream", "x-model": model, "x-ep": ep },
+    headers: { "Content-Type": "application/octet-stream", "x-model": model, "x-ep": ep, "x-gpu": gpu },
     body,
     signal,
   });
@@ -188,21 +203,34 @@ async function postNative(
   throw new Error(message);
 }
 
+/** 本地服务的推理目标；gpu 为抽查时返回的 DirectML 编号 */
+interface NativeTarget {
+  ep: "dml" | "cpu";
+  gpu: number;
+}
+
 /** 本地服务会话（server/superresNative.ts）：模型加载、超时与崩溃隔离都在服务端 */
 class NativeSession implements TileSession {
   private readonly abort = new AbortController();
   readonly ready: Promise<SuperResBackend>;
   private readonly def: ModelDef;
-  private readonly ep: "dml" | "cpu";
+  private readonly target: NativeTarget;
 
-  constructor(def: ModelDef, ep: "dml" | "cpu") {
+  constructor(def: ModelDef, target: NativeTarget) {
     this.def = def;
-    this.ep = ep;
-    this.ready = Promise.resolve(ep);
+    this.target = target;
+    this.ready = Promise.resolve(target.ep);
   }
 
   async runTile(_id: number, inputBuffer: ArrayBuffer, w: number, h: number) {
-    const res = await postNative("tile", this.def.file, this.ep, inputBuffer, this.abort.signal);
+    const res = await postNative(
+      "tile",
+      this.def.file,
+      this.target.ep,
+      String(this.target.gpu),
+      inputBuffer,
+      this.abort.signal,
+    );
     const outW = w * this.def.scale;
     const outH = h * this.def.scale;
     // 服务端回传 uint8；长度不符时宁可报错重算，也不能拼出坏图
@@ -477,7 +505,7 @@ async function runModelPass(
   slot: { start: number; end: number; phasePrefix: string },
   signal?: AbortSignal,
   /** 指定后改走本地服务，忽略 preferWebgpu */
-  nativeEp?: "dml" | "cpu",
+  native?: NativeTarget,
 ): Promise<HTMLCanvasElement> {
   const width = srcCanvas.width;
   const height = srcCanvas.height;
@@ -490,8 +518,8 @@ async function runModelPass(
   }
 
   // GPU 档恒核显优先（PR-008/2026-10-02 防崩口径），不设 high-performance 入口
-  const session: TileSession = nativeEp
-    ? new NativeSession(def, nativeEp)
+  const session: TileSession = native
+    ? new NativeSession(def, native)
     : new OrtWorkerSession(def.file, preferWebgpu, "low-power");
   try {
     const backend = await session.ready;
@@ -592,10 +620,11 @@ async function runNative(
   srcCanvas: HTMLCanvasElement,
   def: ModelDef,
   wantDml: boolean,
+  gpuKey: string,
   report: (percent: number, phase: string) => void,
   signal?: AbortSignal,
 ): Promise<HTMLCanvasElement | undefined> {
-  const pass = (ep: "dml" | "cpu") =>
+  const pass = (ep: "dml" | "cpu", gpu = 0) =>
     runModelPass(
       srcCanvas,
       def,
@@ -603,17 +632,30 @@ async function runNative(
       report,
       { start: 4, end: 92, phasePrefix: "分块推理" },
       signal,
-      ep,
+      { ep, gpu },
     );
   activeAdapter = "";
   try {
     if (wantDml) {
       report(2, "抽查 DirectML 结果…");
-      const res = await postNative("check", def.file, "dml", busiestTile(srcCanvas, def.tile).buffer, signal);
-      const check = (await res.json()) as { useDml: boolean; reason: string };
+      const res = await postNative(
+        "check",
+        def.file,
+        "dml",
+        encodeURIComponent(gpuKey), // 请求头只能放 ASCII
+        busiestTile(srcCanvas, def.tile).buffer,
+        signal,
+      );
+      const check = (await res.json()) as {
+        useDml: boolean;
+        reason: string;
+        gpu: number;
+        gpuName: string;
+      };
       if (check.useDml) {
+        activeAdapter = check.gpuName;
         try {
-          return await pass("dml");
+          return await pass("dml", check.gpu);
         } catch (error) {
           if (signal?.aborted) throw error;
           activeAdapter = "DirectML 中途失败，已整张重算";
@@ -708,7 +750,7 @@ export async function runSuperRes(
 
   let outCanvas: HTMLCanvasElement | undefined;
   if (useNative) {
-    outCanvas = await runNative(srcCanvas, def, deviceMode === "dml", report, signal);
+    outCanvas = await runNative(srcCanvas, def, deviceMode === "dml", options.gpuKey ?? "", report, signal);
   } else {
     report(2, "检测 GPU…");
   }

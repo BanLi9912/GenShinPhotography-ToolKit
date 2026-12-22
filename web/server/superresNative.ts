@@ -4,14 +4,17 @@
  * 原则是「结果正确优先」：DirectML 在不同显卡/驱动上无法逐一测试，所以每张图都先拿一块
  * 用 CPU 和 DirectML 各算一次，对不上、比 CPU 慢或出错都改用 CPU；之后 DirectML 的每块再核对平均亮度。
  *
- *   POST /api/superres/check  请求体 = Float32 [3,h,w]，头 x-model
- *                             → { ok, useDml, reason, meanDiff, maxDiff, cpuMs, dmlMs }
- *   POST /api/superres/tile   同上，另加头 x-ep（dml | cpu）→ Uint8 [3,2h,2w]
+ *   GET  /api/superres/gpus   → { ok, gpus: [{ index, key, vramMb }] }，每次重新列举
+ *   POST /api/superres/check  请求体 = Float32 [3,h,w]，头 x-model、x-gpu（显卡 key，空 = 系统默认）
+ *                             → { ok, useDml, reason, gpu, gpuName, meanDiff, maxDiff, cpuMs, dmlMs }
+ *   POST /api/superres/tile   同上，另加头 x-ep（dml | cpu）；x-gpu 改填 check 返回的编号
+ *                             → Uint8 [3,2h,2w]
  */
 import { fork, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { listGpuAdapters, type GpuAdapter } from "./dxgiAdapters.js";
 
 export type SuperResEp = "dml" | "cpu";
 
@@ -20,6 +23,9 @@ export interface SuperResCheck {
   useDml: boolean;
   /** 不用 DirectML 的原因（给界面显示），使用时为空串 */
   reason: string;
+  /** 实际检查的显卡：DirectML 编号与名称（列举失败时名称为空） */
+  gpu: number;
+  gpuName: string;
   meanDiff: number | null;
   maxDiff: number | null;
   cpuMs: number | null;
@@ -39,6 +45,7 @@ interface NativeOptions {
   /** 单次推理（含首次加载模型）的时限 */
   timeoutMs?: Record<SuperResEp, number>;
   platform?: NodeJS.Platform;
+  listGpus?: () => Promise<GpuAdapter[]>;
 }
 
 const MODELS = new Set([
@@ -73,8 +80,8 @@ class InferenceChild {
     this.timeoutMs = timeoutMs;
   }
 
-  run(model: string, file: string, data: Float32Array): Promise<TileResult> {
-    const task = this.chain.then(() => this.runNow(model, file, data));
+  run(gpu: number, model: string, file: string, data: Float32Array): Promise<TileResult> {
+    const task = this.chain.then(() => this.runNow(gpu, model, file, data));
     this.chain = task.catch(() => {});
     return task;
   }
@@ -85,7 +92,12 @@ class InferenceChild {
     this.child = null;
   }
 
-  private runNow(model: string, file: string, data: Float32Array): Promise<TileResult> {
+  private runNow(
+    gpu: number,
+    model: string,
+    file: string,
+    data: Float32Array,
+  ): Promise<TileResult> {
     clearTimeout(this.idle);
     // 空闲时退出的进程直接换新的，不算推理崩溃
     if (!this.child?.connected) {
@@ -123,7 +135,7 @@ class InferenceChild {
       child.on("message", onMessage);
       child.on("exit", onExit);
       child.on("error", onExit);
-      child.send({ id, ep: this.ep, model, file, data, w: TILE, h: TILE }, (err) => {
+      child.send({ id, ep: this.ep, gpu, model, file, data, w: TILE, h: TILE }, (err) => {
         if (err) fail("推理进程无法通信");
       });
     });
@@ -180,45 +192,67 @@ export function createSuperResNative(webRoot: string, options: NativeOptions = {
     dml: new InferenceChild("dml", childPath, timeouts.dml),
     cpu: new InferenceChild("cpu", childPath, timeouts.cpu),
   };
-  /** 崩溃或超时过就不再碰 DirectML，直到本地服务重启——反复触发驱动重置可能影响整台机器 */
-  let dmlBlocked = "";
+  const listGpus = options.listGpus ?? listGpuAdapters;
+  let gpus: Promise<GpuAdapter[]> | null = null;
+  /**
+   * 崩溃或超时过的显卡（编号 → 原因），本地服务重启前不再使用——反复触发驱动重置可能
+   * 影响整台机器。按卡记录：一张出错不妨碍换另一张。
+   */
+  const blocked = new Map<number, string>();
 
-  async function runTile(ep: SuperResEp, model: string, input: Float32Array): Promise<TileResult> {
-    if (ep === "dml" && dmlBlocked) throw new Error(dmlBlocked);
+  async function runTile(
+    ep: SuperResEp,
+    model: string,
+    input: Float32Array,
+    gpu = 0,
+  ): Promise<TileResult> {
+    const blockedReason = ep === "dml" ? blocked.get(gpu) : undefined;
+    if (blockedReason) throw new Error(blockedReason);
     const file = join(webRoot, "public/superres-assets/models", `${model}.onnx`);
     if (!existsSync(file)) throw new Error("模型文件不存在");
     try {
-      const out = await children[ep].run(model, file, input);
+      const out = await children[ep].run(gpu, model, file, input);
       assertPlausible(ep, input, out);
       return out;
     } catch (e) {
       if (ep === "dml" && e instanceof InferenceCrash) {
-        dmlBlocked = `DirectML ${e.message}，重启本地服务前不再使用`;
+        blocked.set(gpu, `DirectML ${e.message}，重启本地服务前不再使用`);
       }
       throw e;
     }
   }
 
-  async function check(model: string, input: Float32Array): Promise<SuperResCheck> {
+  /** gpuKey 为空或显卡已不在时用系统默认（DXGI 第一张） */
+  async function check(
+    model: string,
+    input: Float32Array,
+    gpuKey = "",
+  ): Promise<SuperResCheck> {
+    const list = platform === "win32" ? await (gpus ??= listGpus()) : [];
+    const picked = list.find((g) => g.key === gpuKey) ?? list[0];
+    const gpu = picked?.index ?? 0;
     const result: SuperResCheck = {
       ok: true,
       useDml: false,
       reason: "",
+      gpu,
+      gpuName: picked?.key ?? "",
       meanDiff: null,
       maxDiff: null,
       cpuMs: null,
       dmlMs: null,
     };
     if (platform !== "win32") return { ...result, reason: "DirectML 仅支持 Windows" };
-    if (dmlBlocked) return { ...result, reason: dmlBlocked };
+    const blockedReason = blocked.get(gpu);
+    if (blockedReason) return { ...result, reason: blockedReason };
 
     // CPU 是标准答案：它失败就没有依据，错误直接抛给调用方
     const cpu = await runTile("cpu", model, input);
     result.cpuMs = cpu.ms;
     let dml: TileResult;
     try {
-      await runTile("dml", model, input); // 首次运行含预热，不计时
-      dml = await runTile("dml", model, input);
+      await runTile("dml", model, input, gpu); // 首次运行含预热，不计时
+      dml = await runTile("dml", model, input, gpu);
     } catch (e) {
       return { ...result, reason: `DirectML 不可用（${messageOf(e)}）` };
     }
@@ -236,18 +270,28 @@ export function createSuperResNative(webRoot: string, options: NativeOptions = {
   /** 处理 /api/superres/*；不是这里的路径返回 false */
   function handle(req: IncomingMessage, res: ServerResponse): boolean {
     const pathname = (req.url ?? "").split("?")[0];
-    if (pathname !== "/api/superres/check" && pathname !== "/api/superres/tile") return false;
+    if (!/^\/api\/superres\/(gpus|check|tile)$/.test(pathname)) return false;
     const json = (status: number, body: unknown) => {
       res.statusCode = status;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(JSON.stringify(body));
     };
+    if (pathname === "/api/superres/gpus") {
+      if (req.method !== "GET") {
+        json(405, { ok: false, error: "仅支持 GET" });
+        return true;
+      }
+      gpus = listGpus();
+      void gpus.then((list) => json(200, { ok: true, gpus: list }));
+      return true;
+    }
     if (req.method !== "POST") {
       json(405, { ok: false, error: "仅支持 POST" });
       return true;
     }
     const model = String(req.headers["x-model"] ?? "");
     const ep = req.headers["x-ep"] === "dml" ? "dml" : "cpu";
+    const gpuHeader = String(req.headers["x-gpu"] ?? "");
     void (async () => {
       try {
         const chunks: Buffer[] = [];
@@ -265,10 +309,15 @@ export function createSuperResNative(webRoot: string, options: NativeOptions = {
         const input = new Float32Array(3 * TILE * TILE);
         Buffer.from(input.buffer).set(Buffer.concat(chunks));
         if (pathname === "/api/superres/check") {
-          json(200, await check(model, input));
+          json(200, await check(model, input, decodeURIComponent(gpuHeader)));
           return;
         }
-        const out = await runTile(ep, model, input);
+        const gpu = Number(gpuHeader);
+        if (!Number.isInteger(gpu) || gpu < 0) {
+          json(400, { ok: false, error: "显卡编号非法" });
+          return;
+        }
+        const out = await runTile(ep, model, input, gpu);
         res.statusCode = 200;
         res.setHeader("Content-Type", "application/octet-stream");
         res.end(Buffer.from(out.data.buffer, out.data.byteOffset, out.data.byteLength));
